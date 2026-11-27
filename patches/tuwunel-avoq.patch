@@ -1,0 +1,633 @@
+diff --git a/src/api/client/room/create.rs b/src/api/client/room/create.rs
+index 8eed91c38..b9fff0fb3 100644
+--- a/src/api/client/room/create.rs
++++ b/src/api/client/room/create.rs
+@@ -1040,6 +1040,41 @@ async fn can_create_room_check(
+ 		return Err!(Request(Forbidden("Room creation has been disabled.",)));
+ 	}
+ 
++	// Avoq: per-user daily cap against room-creation floods (abuse protection in the public beta)
++	let cap = services.config.max_room_creations_per_day;
++	if cap > 0
++		&& body.appservice_info.is_none()
++		&& !services
++			.admin
++			.user_is_admin(body.sender_user())
++			.await
++	{
++		let sender = body.sender_user();
++		let day_ago = tuwunel_core::utils::time::now_millis().saturating_sub(86_400_000);
++		let rooms: Vec<OwnedRoomId> = services
++			.state_cache
++			.rooms_joined(sender)
++			.map(ToOwned::to_owned)
++			.collect()
++			.await;
++		let mut created_today: usize = 0;
++		for room_id in &rooms {
++			if let Ok(create) = services
++				.state_accessor
++				.room_state_get(room_id, &StateEventType::RoomCreate, "")
++				.await
++				&& create.sender == *sender
++				&& u64::from(create.origin_server_ts) >= day_ago
++			{
++				created_today = created_today.saturating_add(1);
++			}
++		}
++
++		if created_today >= cap as usize {
++			return Err!(Request(Forbidden("You created too many rooms today; try again tomorrow.")));
++		}
++	}
++
+ 	Ok(())
+ }
+ 
+diff --git a/src/api/client/session/sso/sso.css b/src/api/client/session/sso/sso.css
+index 327ba9f09..0cd00d4a7 100644
+--- a/src/api/client/session/sso/sso.css
++++ b/src/api/client/session/sso/sso.css
+@@ -88,3 +88,13 @@ p {
+ 	background: #811311;
+ 	color: #fcd34d;
+ }
++
++/* Avoq: Midnight Navy + Ice Blue */
++body {
++	background: #070e1d;
++	color: #e6eef8;
++}
++
++.card {
++	background: #0d1a33;
++}
+diff --git a/src/api/client/user_directory.rs b/src/api/client/user_directory.rs
+index 3a499d544..6d3ffd05e 100644
+--- a/src/api/client/user_directory.rs
++++ b/src/api/client/user_directory.rs
+@@ -73,6 +73,19 @@ fn matches_term(user_id: &UserId, display_name: Option<&str>, search_term: &str)
+ 		.to_lowercase()
+ 		.contains(search_term)
+ 		|| display_name.is_some_and(|name| name.to_lowercase().contains(search_term))
++		|| phone_matches(display_name, search_term)
++}
++
++/// Avoq: phone-style search. When the term is only digits (with optional '+', spaces or dashes), compare digit
++/// sequences, so "69639605176", "+696 3960" and "696-3960-5176" all find the display name "+696 3960 5176".
++fn phone_matches(display_name: Option<&str>, search_term: &str) -> bool {
++	let digits_of = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
++	let term_digits = digits_of(search_term);
++	!term_digits.is_empty()
++		&& search_term
++			.chars()
++			.all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-'))
++		&& display_name.is_some_and(|name| digits_of(name).contains(&term_digits))
+ }
+ 
+ async fn should_show_user(
+diff --git a/src/api/oidc/account/account.css b/src/api/oidc/account/account.css
+index b9c609038..d437c707d 100644
+--- a/src/api/oidc/account/account.css
++++ b/src/api/oidc/account/account.css
+@@ -440,3 +440,88 @@ body.auth-page {
+ 		padding: 26px 22px;
+ 	}
+ }
++
++/* Avoq: Midnight Navy + Ice Blue on every server page (sign-in, device approval, account), in light and dark mode,
++   so nothing flashes white in the middle of the dark apps. Kept last and with higher specificity on purpose. */
++html body,
++html body.auth-page {
++	color-scheme: dark;
++	--auth-bg: #070e1d;
++	--auth-surface: #0d1a33;
++	--auth-text: #e6eef8;
++	--auth-muted: #9fb3c8;
++	--auth-border: #1f3354;
++	--auth-input: #0a1428;
++	--auth-accent: #89cff0;
++	--auth-accent-hover: #a9dcf4;
++	--auth-focus: #89cff0;
++	--auth-error-bg: #2a1420;
++	--auth-error-border: #7a3346;
++	--auth-error-text: #ffb3c1;
++	background: #070e1d;
++	color: #e6eef8;
++	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
++}
++
++html body.auth-page .auth-card {
++	box-shadow: 0 8px 32px rgb(0 0 0 / 40%);
++}
++
++html body a,
++html body .cancel,
++html body .nav a {
++	color: #89cff0;
++}
++
++html body button,
++html body .auth-form button,
++html body .auth-continue-link,
++html body.auth-page a.auth-continue-link {
++	background: #89cff0;
++	border-color: #89cff0;
++	color: #070e1d;
++	font-weight: 600;
++}
++
++html body button:hover,
++html body .auth-form button:hover:not(:disabled),
++html body .auth-continue-link:hover {
++	background: #a9dcf4;
++	border-color: #a9dcf4;
++}
++
++html body button.danger {
++	background: transparent;
++	border: 1px solid #ff8fa3;
++	color: #ff8fa3;
++}
++
++html body input[type=text],
++html body input[type=password] {
++	background: #0a1428;
++	border-color: #1f3354;
++	color: #e6eef8;
++}
++
++html body th {
++	background: #0d1a33;
++}
++
++html body th,
++html body td {
++	border-bottom-color: #1f3354;
++}
++
++html body .meta,
++html body .sep {
++	color: #9fb3c8;
++}
++
++html body .ok {
++	color: #7fe0a8;
++}
++
++html body .err,
++html body .warn {
++	color: #ffb3c1;
++}
+diff --git a/src/api/oidc/complete.rs b/src/api/oidc/complete.rs
+index eb9b6b462..c2d93f316 100644
+--- a/src/api/oidc/complete.rs
++++ b/src/api/oidc/complete.rs
+@@ -238,7 +238,9 @@ async fn release_code(
+ 
+ 	let scheme = redirect_url.scheme();
+ 
+-	if !matches!(scheme, "http" | "https") && !scheme.contains('.') {
++	// Avoq: "localhost" is the local development apps' scheme; registration admits it
++	// only for a client whose own URI is on localhost (see registration.rs).
++	if !matches!(scheme, "http" | "https" | "localhost") && !scheme.contains('.') {
+ 		return Err!(Request(InvalidParam("Invalid redirect_uri scheme")));
+ 	}
+ 
+@@ -261,6 +263,7 @@ async fn release_code(
+ 
+ 	let code = oidc.create_auth_code(&auth_req, user_id);
+ 	let redirect_url = code_redirect(redirect_url, &auth_req, &code);
++
+ 	let html = if needs_interstitial(&redirect_url, native) {
+ 		complete_continue_html(redirect_url.as_str())
+ 	} else {
+@@ -320,7 +323,10 @@ async fn refuse_code(services: &Services, params: &CompleteParams) -> Result<Res
+ /// Continue link to open the application. Web HTTPS and native HTTP loopback
+ /// callbacks use an automatic HTML handoff.
+ fn needs_interstitial(redirect_url: &Url, native: bool) -> bool {
+-	redirect_url.scheme().contains('.') || (native && redirect_url.scheme() == "https")
++	// Avoq: the local "localhost" app scheme behaves like the production reverse-DNS one
++	redirect_url.scheme().contains('.')
++		|| redirect_url.scheme() == "localhost"
++		|| (native && redirect_url.scheme() == "https")
+ }
+ 
+ fn complete_continue_html(redirect_url: &str) -> String {
+diff --git a/src/api/oidc/registration.rs b/src/api/oidc/registration.rs
+index afa4cf60d..c7f9e33e1 100644
+--- a/src/api/oidc/registration.rs
++++ b/src/api/oidc/registration.rs
+@@ -158,7 +158,10 @@ fn validate_client_metadata(body: &DcrRequest, require_client_uri: bool) -> Resu
+ 
+ fn parse_https(uri: &str) -> Option<Url> {
+ 	let url = Url::parse(uri).ok()?;
+-	let clean = url.scheme() == "https"
++	// Avoq: plain http only for loopback hosts, so local development web clients
++	// (client_uri = http://localhost:PORT) can register; anything routable needs TLS.
++	let loopback_http = url.scheme() == "http" && is_loopback(&url);
++	let clean = (url.scheme() == "https" || loopback_http)
+ 		&& url.host().is_some()
+ 		&& url.username().is_empty()
+ 		&& url.password().is_none();
+@@ -186,8 +189,13 @@ fn validate_redirect_uri(uri: &str, native: bool, base: Option<&str>) -> Result<
+ 
+ 	match url.scheme() {
+ 		| "https" => validate_web_redirect(&url, base),
++		// Avoq: a local development web client on a loopback http port.
++		| "http" if !native && is_loopback(&url) => validate_web_redirect(&url, base),
+ 		// RFC 8252 §7.3: native loopback http with no registered port.
+ 		| "http" if native && is_loopback(&url) && url.port().is_none() => Ok(()),
++		// Avoq: local development apps use the scheme "localhost" (the reverse of a
++		// one-label host), allowed only for a client whose own URI is on localhost.
++		| "localhost" if native && url.host().is_none() && base == Some("localhost") => Ok(()),
+ 		// RFC 8252 §7.1: native private-use scheme, reverse-DNS, no authority.
+ 		| scheme if native && url.host().is_none() && is_reverse_dns(scheme, base) => Ok(()),
+ 		| _ => Err(DcrError::RedirectUri(
+diff --git a/src/core/config/check.rs b/src/core/config/check.rs
+index 61f382d8e..2a6d8c5c0 100644
+--- a/src/core/config/check.rs
++++ b/src/core/config/check.rs
+@@ -496,7 +496,8 @@ fn check_turn_and_media_misc(config: &Config) -> Result {
+ 		);
+ 	}
+ 
+-	if config.max_request_size < 10_000_000 {
++	// Avoq: a closed (non-federating) server may cap uploads far lower than federation needs.
++	if config.max_request_size < 10_000_000 && config.allow_federation {
+ 		return Err!(Config(
+ 			"max_request_size",
+ 			"Max request size is less than 10MB. Please increase it as this is too low for \
+diff --git a/src/core/config/mod.rs b/src/core/config/mod.rs
+index 415a55bf2..dbc79bef2 100644
+--- a/src/core/config/mod.rs
++++ b/src/core/config/mod.rs
+@@ -1493,6 +1493,15 @@ pub struct Config {
+ 	#[serde(default = "true_fn")]
+ 	pub allow_room_creation: bool,
+ 
++	/// Avoq: maximum number of rooms an ordinary user may create per 24 hours
++	/// (0 = unlimited). Appservices and admins are exempt. Counted from the
++	/// rooms the user is still joined to whose creation event is theirs.
++	///
++	/// reloadable: yes
++	/// default: 0
++	#[serde(default)]
++	pub max_room_creations_per_day: u32,
++
+ 	/// Allow standard users to create room aliases. Appservices and admins are
+ 	/// always allowed to create room aliases.
+ 	/// reloadable: yes
+@@ -3729,6 +3738,30 @@ pub struct Config {
+ 	#[serde(default = "default_redaction_retention_seconds")]
+ 	pub redaction_retention_seconds: u64,
+ 
++	/// Avoq: message retention period in seconds (0 = keep forever).
++	///
++	/// When set, timeline events older than this are removed from the
++	/// database by the retention worker: message bodies, encrypted payloads,
++	/// reactions, edits, their search tokens. State events (membership, power
++	/// levels, room settings, encryption) are never removed, so rooms keep
++	/// working and new members still join normally. Clients keep what they
++	/// already received; a device that stays offline longer than this period
++	/// misses those events, and a device added later sees at most this much
++	/// history. Media is not covered: schedule `media delete-range` for that.
++	///
++	/// reloadable: yes
++	/// default: 0
++	#[serde(default)]
++	pub message_retention_seconds: u64,
++
++	/// Avoq: how often the retention worker runs, in seconds (redaction
++	/// retention and message retention).
++	///
++	/// reloadable: yes
++	/// default: 3600
++	#[serde(default = "default_retention_interval_seconds")]
++	pub retention_interval_seconds: u64,
++
+ 	/// Allows users with `redact` power level to request unredacted events with
+ 	/// MSC2815.
+ 	///
+@@ -6238,6 +6271,8 @@ fn default_sso_grant_session_duration() -> Option<u64> { Some(300) }
+ 
+ fn default_redaction_retention_seconds() -> u64 { 5_184_000 }
+ 
++fn default_retention_interval_seconds() -> u64 { 3600 }
++
+ fn default_media_storage_providers() -> BTreeSet<String> { ["media".to_owned()].into() }
+ 
+ fn default_multipart_threshold() -> ByteSize { ByteSize::mib(100) }
+diff --git a/src/service/media/mod.rs b/src/service/media/mod.rs
+index b23badccc..4985d0673 100644
+--- a/src/service/media/mod.rs
++++ b/src/service/media/mod.rs
+@@ -19,7 +19,7 @@
+ use http::StatusCode;
+ use object_store::ObjectMeta;
+ use ruma::{
+-	Mxc, OwnedMxcUri, OwnedUserId, UserId,
++	Mxc, OwnedMxcUri, OwnedRoomId, OwnedUserId, UserId,
+ 	api::error::{ErrorKind, RetryAfter},
+ 	http_headers::ContentDisposition,
+ };
+@@ -819,6 +819,9 @@ pub async fn delete_range(
+ 	) -> Result<usize> {
+ 		let all_keys = self.db.get_all_media_keys().await;
+ 		let mut remote_mxcs = Vec::with_capacity(all_keys.len());
++		// Avoq: profile pictures and room icons are not chat media. They stay for as
++		// long as a profile or a room points at them, whatever their age.
++		let in_use = self.avatars_in_use().await;
+ 
+ 		for key in all_keys {
+ 			trace!("Full MXC key from database: {key:?}");
+@@ -852,6 +855,11 @@ pub async fn delete_range(
+ 				continue;
+ 			}
+ 
++			if in_use.contains(&mxc) {
++				debug!("Keeping avatar in use (user profile or room icon): {mxc}");
++				continue;
++			}
++
+ 			let file_created_at = if let Some(file_metadata) = self
+ 				.storage_providers()
+ 				.stream()
+@@ -923,6 +931,48 @@ pub async fn delete_range(
+ 		Ok(deletion_count)
+ 	}
+ 
++	/// Avoq: the media a time-based purge must never remove: the current avatar
++	/// of every user profile and the current icon (`m.room.avatar`) of every
++	/// room. A replaced avatar is no longer in this set and ages out like any
++	/// other upload; thumbnails share the MXC of their original and are kept
++	/// with it.
++	pub async fn avatars_in_use(&self) -> HashSet<OwnedMxcUri> {
++		let mut keep = HashSet::new();
++
++		let users: Vec<OwnedUserId> = self
++			.services
++			.users
++			.stream()
++			.map(ToOwned::to_owned)
++			.collect()
++			.await;
++
++		for user_id in &users {
++			if let Ok(mxc) = self.services.profile.avatar_url(user_id).await {
++				keep.insert(mxc);
++			}
++		}
++
++		let rooms: Vec<OwnedRoomId> = self
++			.services
++			.metadata
++			.iter_ids()
++			.map(ToOwned::to_owned)
++			.collect()
++			.await;
++
++		for room_id in &rooms {
++			if let Ok(content) = self.services.state_accessor.get_avatar(room_id).await {
++				if let Some(mxc) = content.url {
++					keep.insert(mxc);
++				}
++			}
++		}
++
++		debug!(avatars = keep.len(), "Avatars in use, kept by the media purge");
++		keep
++	}
++
+ 	pub async fn create_media_dir(&self) -> Result {
+ 		let dir = self.get_media_dir();
+ 		Ok(fs::create_dir_all(dir).await?)
+diff --git a/src/service/rooms/retention/mod.rs b/src/service/rooms/retention/mod.rs
+index 9a54bc747..1df989093 100644
+--- a/src/service/rooms/retention/mod.rs
++++ b/src/service/rooms/retention/mod.rs
+@@ -7,12 +7,17 @@
+ use std::{sync::Arc, time::Duration};
+ 
+ use async_trait::async_trait;
+-use futures::{Stream, TryStreamExt};
+-use ruma::{CanonicalJsonObject, EventId};
++use futures::{Stream, StreamExt, TryStreamExt};
++use ruma::{CanonicalJsonObject, EventId, MilliSecondsSinceUnixEpoch, RoomId, UInt};
++use serde::Deserialize;
+ use tuwunel_core::{
+-	Result, debug_info, expected, implement,
+-	matrix::pdu::PduEvent,
+-	utils::{TryReadyExt, time::now},
++	Result, debug, debug_info, expected, implement, info,
++	matrix::{
++		Event,
++		pdu::{PduEvent, RawPduId},
++	},
++	utils::{ReadyExt, TryReadyExt, result::LogErr, time::now},
++	warn,
+ };
+ use tuwunel_database::{Deserialized, Json, Map};
+ 
+@@ -68,8 +73,23 @@ async fn worker(self: Arc<Self>) -> Result {
+ 				debug_info!(?count, "Finished cleaning up retained events");
+ 			}
+ 
++			// Avoq: message retention (all timeline events older than the period).
++			let message_retention = self.services.config.message_retention_seconds;
++			if message_retention != 0 {
++				self.purge_old_messages(message_retention)
++					.await
++					.log_err()
++					.ok();
++			}
++
++			let interval = self
++				.services
++				.config
++				.retention_interval_seconds
++				.max(10);
++
+ 			tokio::select! {
+-				() = tokio::time::sleep(Duration::from_hours(1)) => {},
++				() = tokio::time::sleep(Duration::from_secs(interval)) => {},
+ 				() = self.services.server.until_shutdown() => return Ok(())
+ 			};
+ 		}
+@@ -158,3 +178,100 @@ pub fn retained_pdus_raw(&self) -> impl Stream<Item = Result<&[u8]>> + Send {
+ /// to reap at its scheduled time.
+ #[implement(Service)]
+ pub fn purge_original(&self, event_id: &EventId) { self.eventid_originalpdu.remove(event_id); }
++
++#[derive(Deserialize)]
++struct ExtractBody {
++	body: Option<String>,
++}
++
++/// Avoq: message retention. Removes timeline events older than
++/// `retention_seconds` from every room. State events are kept so room state
++/// resolution, joins and permissions are unaffected; only messages (plain or
++/// encrypted), reactions, edits and similar timeline events disappear.
++#[implement(Service)]
++pub async fn purge_old_messages(&self, retention_seconds: u64) -> Result {
++	let cutoff_ms = now()
++		.as_millis()
++		.saturating_sub(u128::from(retention_seconds).saturating_mul(1000));
++	let cutoff = MilliSecondsSinceUnixEpoch(
++		UInt::try_from(u64::try_from(cutoff_ms).unwrap_or(u64::MAX)).unwrap_or(UInt::MAX),
++	);
++
++	info!(?retention_seconds, "Message retention: purging events older than the cutoff");
++	let mut removed: usize = 0;
++	let mut rooms: usize = 0;
++	let room_ids: Vec<_> = self
++		.services
++		.metadata
++		.iter_ids()
++		.map(ToOwned::to_owned)
++		.collect()
++		.await;
++
++	for room_id in &room_ids {
++		rooms = rooms.saturating_add(1);
++		match self.purge_room_before(room_id, cutoff).await {
++			| Ok(n) => removed = removed.saturating_add(n),
++			| Err(e) => warn!(?room_id, "Message retention: room skipped: {e}"),
++		}
++
++		if !self.services.server.is_running() {
++			break;
++		}
++	}
++
++	info!(removed, rooms, "Message retention: finished");
++	Ok(())
++}
++
++#[implement(Service)]
++async fn purge_room_before(
++	&self,
++	room_id: &RoomId,
++	cutoff: MilliSecondsSinceUnixEpoch,
++) -> Result<usize> {
++	use ruma::api::Direction;
++
++	// Oldest first; the timestamp index stops at the cutoff.
++	let candidates: Vec<_> = self
++		.services
++		.timeline
++		.pdu_ids_near_ts(room_id, MilliSecondsSinceUnixEpoch(UInt::from(0_u32)), Direction::Forward)
++		.ready_take_while(|item| item.as_ref().is_ok_and(|(ts, _)| *ts < cutoff))
++		.filter_map(async |item| item.ok())
++		.collect()
++		.await;
++
++	let mut removed: usize = 0;
++	for (_, pdu_id) in candidates {
++		let raw_id: RawPduId = pdu_id.into();
++		let Ok(pdu) = self
++			.services
++			.timeline
++			.get_pdu_from_id(&raw_id)
++			.await
++		else {
++			continue;
++		};
++
++		// State events define the room: never removed.
++		if pdu.state_key().is_some() {
++			continue;
++		}
++
++		if let Ok(ExtractBody { body: Some(body) }) = pdu.get_content::<ExtractBody>() {
++			self.services
++				.search
++				.deindex_pdu(pdu_id.shortroomid, &raw_id, &body);
++		}
++
++		self.services.timeline.delete_pdu(&raw_id, &pdu);
++		removed = removed.saturating_add(1);
++	}
++
++	if removed > 0 {
++		debug!(?room_id, removed, "Message retention: events removed");
++	}
++
++	Ok(removed)
++}
+diff --git a/src/service/rooms/timeline/pdus.rs b/src/service/rooms/timeline/pdus.rs
+index b6d60b809..41e1bf783 100644
+--- a/src/service/rooms/timeline/pdus.rs
++++ b/src/service/rooms/timeline/pdus.rs
+@@ -76,6 +76,23 @@ pub async fn delete_pdus(&self, room_id: &RoomId) -> Result {
+ 		.await
+ }
+ 
++/// Avoq: removes one accepted timeline event (message retention).
++///
++/// The accepted row, ID mapping, outlier copy and timestamp index go in one
++/// transaction; short ids and state referencing the event stay.
++#[implement(super::Service)]
++pub fn delete_pdu(&self, pdu_id: &RawPduId, pdu: &PduEvent) {
++	let ts: u64 = pdu.origin_server_ts.into();
++	let mut txn = self.db.db.txn();
++
++	txn.del_raw(&self.db.pduid_pdu, pdu_id);
++	txn.del_raw(&self.db.eventid_pduid, &pdu.event_id);
++	txn.del_raw(&self.db.eventid_outlierpdu, &pdu.event_id);
++	txn.del(&self.db.roomid_tscount_pducount, (&pdu.room_id, ts, bias_count(pdu_id.count())));
++
++	txn.execute();
++}
++
+ /// Streams decoded room events from the timestamp index in one direction.
+ ///
+ /// The timestamp boundary is inclusive. `user_id` controls sender-only
+diff --git a/tuwunel-example.toml b/tuwunel-example.toml
+index 9fbc0a4e1..d7e02e580 100644
+--- a/tuwunel-example.toml
++++ b/tuwunel-example.toml
+@@ -1204,6 +1204,14 @@
+ #
+ #allow_room_creation = true
+ 
++# Avoq: maximum number of rooms an ordinary user may create per 24 hours
++# (0 = unlimited). Appservices and admins are exempt. Counted from the
++# rooms the user is still joined to whose creation event is theirs.
++#
++# reloadable: yes
++#
++#max_room_creations_per_day = 0
++
+ # Allow standard users to create room aliases. Appservices and admins are
+ # always allowed to create room aliases.
+ # reloadable: yes
+@@ -3235,6 +3243,28 @@
+ #
+ #redaction_retention_seconds = 5184000
+ 
++# Avoq: message retention period in seconds (0 = keep forever).
++#
++# When set, timeline events older than this are removed from the
++# database by the retention worker: message bodies, encrypted payloads,
++# reactions, edits, their search tokens. State events (membership, power
++# levels, room settings, encryption) are never removed, so rooms keep
++# working and new members still join normally. Clients keep what they
++# already received; a device that stays offline longer than this period
++# misses those events, and a device added later sees at most this much
++# history. Media is not covered: schedule `media delete-range` for that.
++#
++# reloadable: yes
++#
++#message_retention_seconds = 0
++
++# Avoq: how often the retention worker runs, in seconds (redaction
++# retention and message retention).
++#
++# reloadable: yes
++#
++#retention_interval_seconds = 3600
++
+ # Allows users with `redact` power level to request unredacted events with
+ # MSC2815.
+ #

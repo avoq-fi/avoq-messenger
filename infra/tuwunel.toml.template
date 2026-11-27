@@ -1,0 +1,79 @@
+[global]
+server_name = "<matrix.domain>"
+database_path = "/var/lib/tuwunel"
+# RocksDB backup engine target (incremental); `server backup-database` runs on every SIGUSR2 together with the media purge
+database_backup_path = "/var/lib/tuwunel/backups"
+database_backups_to_keep = 1
+address = ["127.0.0.1"]
+port = 8008
+allow_federation = false
+allow_registration = true
+registration_token_file = "/etc/tuwunel/.reg_token"   # only the service account uses it
+login_with_password = false
+# Display names come only from Avoq ID: set at SSO registration and on every change through the ops admin account
+# (admin command `users set-profile-key`); users cannot set their own (Tuwunel 1.9.x setting, replaces our old patch)
+enable_set_displayname = false
+auto_join_rooms = ["#avoq-news:<matrix.domain>", "#avoq-markets:<matrix.domain>"]
+new_user_displayname_suffix = ""
+allow_public_room_directory_over_federation = false
+allow_device_name_federation = false
+# Privacy: no presence at all. Nobody's "online" or "last active" is recorded or shown, on any client; a client that
+# asks for someone's presence gets nothing. (Read receipts and typing stay the user's own choice in the apps.)
+allow_local_presence = false
+allow_incoming_presence = false
+allow_outgoing_presence = false
+url_preview_domain_contains_allowlist = []
+trusted_servers = []
+admin_room_notices = true
+log = "info"
+# Public beta light mode: small uploads only (images), no calls (TURN removed), OIDC endpoints throttled per IP
+max_request_size = "2 MiB"
+media_rc_create_per_second = 2
+media_rc_create_burst_count = 10
+oidc_rc_per_second = 5
+oidc_rc_burst_count = 20
+# Public beta retention: the server forgets timeline events after 72 h (Avoq change in Tuwunel, state events kept);
+# media older than 72 h is deleted on every SIGUSR2 (tuwunel-media-purge.timer sends it hourly). Profile pictures and
+# room icons in use are not chat media: the purge keeps them (Avoq change 7 in Tuwunel) until they are replaced.
+message_retention_seconds = 259200
+retention_interval_seconds = 3600
+# backup first: the media command reports an error when nothing is old enough, and the list stops at the first error
+admin_signal_execute = ["server backup-database", "media delete-range 72h --older-than --yes-i-want-to-delete-local-media"]
+# Abuse: no public room directory for strangers, a per-user daily cap on room creation
+lockdown_public_room_directory = true
+allow_public_room_directory_without_auth = false
+max_room_creations_per_day = 10
+# Sign in with a QR code (MSC4108 rendezvous + OAuth device grant): an existing logged-in device approves a new one.
+# Sessions are tiny (a few KB) and live 10 minutes; creating one needs a token (MSC4388), throttled per IP.
+rendezvous_enabled = true
+rendezvous_session_ttl = 600
+rendezvous_session_max_bytes = 4096
+rendezvous_max_sessions = 500
+rendezvous_authenticated_only = true
+rendezvous_rc_per_second = 2
+rendezvous_rc_burst_count = 10
+# Clients that may register and sign in without an extra approval page: the web app's host and the mobile apps'
+# private-use scheme (the Avoq ID host reversed, e.g. id.example.org -> "org.example.id"; set by the apply-avoq.sh
+# scripts). Any other redirect target is refused at registration. Tuwunel 1.9.x asks for approval otherwise.
+oidc_registration_allowed_redirect_hosts = ["<app.domain>", "fi.avoq.696"]
+
+[global.well_known]
+client = "https://<matrix.domain>"
+# /.well-known/matrix/support: abuse and security contact shown by clients
+support_page = "https://696.avoq.fi/beta"
+support_role = "m.role.admin"
+support_email = "abuse@<project mail domain>"
+support_mxid = "@avoq:<matrix.domain>"
+
+[[global.identity_provider]]
+brand = "Avoq"
+name = "Avoq ID"
+client_id = "tuwunel"
+client_secret_file = "/etc/tuwunel/.avoq_id_client_secret"
+issuer_url = "https://696.avoq.fi"
+callback_url = "https://<matrix.domain>/_matrix/client/unstable/login/sso/callback/tuwunel"
+scope = ["openid", "profile"]
+userid_claims = ["sub"]
+trusted = true
+unique_id_fallbacks = false
+default = true

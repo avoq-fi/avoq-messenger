@@ -1,0 +1,108 @@
+# Caddy 2. Replace <app.domain> and <matrix.domain>; Avoq ID and the number portal are on 696.avoq.fi. TLS is automatic (ACME).
+# Rate limiting needs Caddy built with the official rate-limit module:
+#   xcaddy build --with github.com/mholt/caddy-ratelimit
+# Limits are per client IP, sliding window, and queue (delay) rather than reject up to the window size;
+# beyond that Caddy answers 429 with Retry-After, which Element clients honour.
+{
+	order rate_limit before reverse_proxy
+}
+(security) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		-Server
+	}
+}
+
+<app.domain> {
+	import security
+	root * /srv/avoq/web
+	# signed Android build, direct download (kept outside /srv/avoq/web so web deploys never replace it)
+	@apk path /download/AVOQ-Beta.apk
+	handle @apk {
+		root * /srv/avoq/download
+		rewrite * /AVOQ-Beta.apk
+		header Content-Type "application/vnd.android.package-archive"
+		header Content-Disposition "attachment; filename=\"AVOQ-Beta.apk\""
+		header Cache-Control "no-cache"
+		file_server
+	}
+	encode zstd gzip
+	file_server
+	header /config.json Cache-Control "no-cache"
+	header /index.html Cache-Control "no-cache"
+	header /version Cache-Control "no-cache"
+	# Element Web CSP (widgets from 696.avoq.fi are framed by the app, so frame-src lists it)
+	header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://<matrix.domain>; media-src 'self' blob: https://<matrix.domain>; connect-src 'self' https://<matrix.domain> https://696.avoq.fi wss://<matrix.domain>; frame-src https://696.avoq.fi; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'"
+}
+
+<matrix.domain> {
+	import security
+	header -X-Frame-Options
+	encode zstd gzip
+	# Beta light mode: uploads are capped by Tuwunel (max_request_size = 2 MiB); the proxy stops anything bigger earlier.
+	request_body {
+		max_size 3MB
+	}
+	# Public beta: generous for a phone that syncs every few seconds, tight for a flood from one address.
+	rate_limit {
+		zone matrix_sync {
+			match {
+				path /_matrix/client/*/sync /_matrix/client/unstable/org.matrix.simplified_msc3575/sync
+			}
+			key {remote_host}
+			events 120
+			window 1m
+		}
+		zone matrix_send {
+			match {
+				path /_matrix/client/*/rooms/*/send/* /_matrix/client/*/rooms/*/state/* /_matrix/client/*/createRoom /_matrix/client/*/keys/* /_matrix/client/*/sendToDevice/*
+			}
+			key {remote_host}
+			events 60
+			window 1m
+		}
+		zone matrix_media {
+			match {
+				path /_matrix/media/* /_matrix/client/*/media/*
+			}
+			key {remote_host}
+			events 60
+			window 1m
+		}
+		zone matrix_other {
+			key {remote_host}
+			events 600
+			window 1m
+		}
+	}
+	reverse_proxy 127.0.0.1:8008 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+696.avoq.fi {
+	import security
+	# the /markets widget is framed by the app: CSP frame-ancestors is set by the service itself
+	header /markets* -X-Frame-Options
+	encode zstd gzip
+	rate_limit {
+		zone id_codes {
+			match {
+				method POST
+				path /interaction/*/sms/* /portal/login/sms/*
+			}
+			key {remote_host}
+			events 10
+			window 1h
+		}
+		zone id_other {
+			key {remote_host}
+			events 300
+			window 1m
+		}
+	}
+	reverse_proxy 127.0.0.1:4100
+}

@@ -1,0 +1,25 @@
+[Unit]
+Description=Tuwunel Matrix homeserver (Avoq)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tuwunel
+Group=tuwunel
+Environment=TUWUNEL_CONFIG=/etc/tuwunel/tuwunel.toml
+ExecStart=/usr/local/bin/tuwunel
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tuwunel
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitNOFILE=1048576
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

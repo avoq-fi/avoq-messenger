@@ -1,0 +1,7 @@
+[Unit]
+Description=Avoq health check (alerts to the admin room through the service account)
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/avoq/monitor.env
+ExecStart=/usr/local/bin/avoq-health.sh

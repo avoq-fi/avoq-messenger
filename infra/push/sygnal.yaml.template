@@ -1,0 +1,22 @@
+# Sygnal push gateway for the iOS app (APNs). Place at /etc/sygnal/sygnal.yaml
+log:
+  setup:
+    version: 1
+    formatters: { normal: { format: "%(asctime)s [%(process)d] %(levelname)-5s %(name)s %(message)s" } }
+    handlers: { stderr: { class: "logging.StreamHandler", formatter: "normal", stream: "ext://sys.stderr" } }
+    root: { level: "INFO", handlers: ["stderr"] }
+http:
+  bind_addresses: ["127.0.0.1"]
+  port: 5000
+metrics:
+  prometheus: { enabled: false }
+apps:
+  com.avoq.messenger:                 # must match the app's pusher app_id (bundle id; ".nse" is not needed with the modern NSE)
+    type: apns
+    keyfile: /etc/sygnal/apns-key.p8  # SECRET, from the project's Apple developer account
+    key_id: "<APNS KEY ID>"
+    team_id: "<APPLE TEAM ID>"
+    topic: "com.avoq.messenger"
+    platform: production
+    push_type: alert
+    convert_device_token_to_hex: false

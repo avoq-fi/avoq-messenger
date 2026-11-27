@@ -1,0 +1,414 @@
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Avoq number card</title>
+
+<style>
+@font-face{font-family:P;src:url(/avoq/card/fonts/poppins-400.woff2) format("woff2");font-weight:400}
+@font-face{font-family:P;src:url(/avoq/card/fonts/poppins-600.woff2) format("woff2");font-weight:600}
+@font-face{font-family:P;src:url(/avoq/card/fonts/poppins-700.woff2) format("woff2");font-weight:700}
+html,body{margin:0;height:100%;background:#040812;overflow:hidden}
+/* full-bleed studio: dome falling to near black, metal-coloured aura behind the knot, floor light pool, soft horizon */
+#k{--au:110,170,255;--ax:50%;position:absolute;left:50%;top:50%;width:100vmin;height:100vmin;transform:translate(-50%,-50%);overflow:hidden;font-size:1vmin;
+  font-family:P,"Helvetica Neue",Arial,sans-serif;color:#fff;
+  background:radial-gradient(ellipse 26% 4.5% at var(--ax) calc(51.6% + var(--dy,0%)),rgba(var(--au),var(--f1,.30)),transparent 72%),
+  radial-gradient(ellipse 52% 11% at var(--ax) calc(52.4% + var(--dy,0%)),rgba(var(--au),var(--f2,.13)),transparent 75%),
+  radial-gradient(ellipse 40% 34% at var(--ax) calc(38% + var(--dy,0%)),rgba(var(--au),.22),transparent 70%),
+  linear-gradient(180deg,transparent 0 calc(47.5% + var(--dy,0%)),rgba(var(--au),var(--f3,.05)) calc(51.2% + var(--dy,0%)),transparent calc(54.5% + var(--dy,0%))),
+  radial-gradient(ellipse 70% 72% at 50% 22%,#1b3367 0%,#0e1f45 42%,#081127 70%,#040812 100%)}
+#k::before{content:"";position:absolute;left:0;right:0;top:calc(51.4% + var(--dy,0%));bottom:0;pointer-events:none;
+  background:radial-gradient(ellipse 70% 60% at 50% 0%,rgba(40,70,140,.30),transparent 70%),linear-gradient(180deg,rgba(8,16,36,0),rgba(3,6,14,.78))}
+#k::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(circle at 45% 23%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 10% 13%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.18vmin,transparent 0.22999999999999998vmin),radial-gradient(circle at 78% 11%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.22vmin,transparent 0.27vmin),radial-gradient(circle at 15% 59%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 34% 15%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 76% 19%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.22vmin,transparent 0.27vmin),radial-gradient(circle at 84% 11%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 32% 9%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.22vmin,transparent 0.27vmin),radial-gradient(circle at 57% 22%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.18vmin,transparent 0.22999999999999998vmin),radial-gradient(circle at 43% 27%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.18vmin,transparent 0.22999999999999998vmin),radial-gradient(circle at 77% 28%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.28vmin,transparent 0.33vmin),radial-gradient(circle at 74% 12%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.18vmin,transparent 0.22999999999999998vmin),radial-gradient(circle at 30% 67%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 63% 62%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.28vmin,transparent 0.33vmin),radial-gradient(circle at 35% 27%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.22vmin,transparent 0.27vmin),radial-gradient(circle at 77% 42%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 61% 40%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.18vmin,transparent 0.22999999999999998vmin),radial-gradient(circle at 69% 57%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.22vmin,transparent 0.27vmin),radial-gradient(circle at 23% 66%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 89% 13%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.28vmin,transparent 0.33vmin),radial-gradient(circle at 92% 48%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 62% 12%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.18vmin,transparent 0.22999999999999998vmin),radial-gradient(circle at 64% 12%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.18vmin,transparent 0.22999999999999998vmin),radial-gradient(circle at 93% 43%,rgba(200,215,255,0.5) 0,rgba(200,215,255,0.5) 0.36vmin,transparent 0.41vmin),radial-gradient(circle at 95% 53%,rgba(200,215,255,0.35) 0,rgba(200,215,255,0.35) 0.28vmin,transparent 0.33vmin),radial-gradient(circle at 63% 49%,rgba(200,215,255,0.7) 0,rgba(200,215,255,0.7) 0.22vmin,transparent 0.27vmin)}
+#k canvas{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(0 0 2.6em rgba(var(--au),.22))}
+.lg{position:absolute;left:7.5%;top:7%;font-weight:600;font-size:2.6em;letter-spacing:.42em;color:rgba(255,255,255,.92)}
+.bd{position:absolute;right:7.5%;top:7%;font-weight:600;font-size:1.75em;letter-spacing:.32em;color:rgba(185,199,230,.85)}
+.gold .bd{color:#e7c77d}.foil .bd{color:#bfe6fa}
+.tx{position:absolute;left:6%;right:6%;bottom:8.5%;text-align:center}
+.pf{font-weight:400;font-size:2.4em;letter-spacing:.55em;color:rgba(137,207,240,.9);margin-left:.55em}
+.nm{font-weight:600;font-size:9.2em;line-height:1.08;letter-spacing:.015em;white-space:nowrap;margin-top:.1em;
+  background:linear-gradient(180deg,#ffffff 0%,#dfe8f7 55%,#a9bad6 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.gold .nm{background:linear-gradient(180deg,#fff6dc 0%,#ecd296 50%,#b8893a 100%);-webkit-background-clip:text;background-clip:text}
+.foil .nm{background:linear-gradient(110deg,#9fd8f5,#ffffff 45%,#bfe6fa 55%,#6fa8e8);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;animation:sh 7s linear infinite}
+@keyframes sh{to{background-position:300% 0}}
+.wd{font-weight:600;font-size:3.1em;letter-spacing:.6em;margin:.55em 0 0 .6em;color:#89cff0}
+.gold .wd{color:#e7c77d}
+.hasw .tx{display:flex;flex-direction:column;align-items:center}
+#k.hasw .pf{order:0}
+#k.hasw .wd{order:1;font-size:9.2em;font-weight:600;line-height:1.08;letter-spacing:.06em;margin:.1em 0 0 .06em;white-space:nowrap;
+  color:transparent;background:linear-gradient(180deg,#ffffff 0%,#dfe8f7 55%,#a9bad6 100%);-webkit-background-clip:text;background-clip:text}
+#k.hasw.gold .wd{background:linear-gradient(180deg,#fff6dc 0%,#ecd296 50%,#b8893a 100%);-webkit-background-clip:text;background-clip:text}
+#k.hasw.foil .wd{background:linear-gradient(110deg,#9fd8f5,#ffffff 45%,#bfe6fa 55%,#6fa8e8);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;animation:sh 7s linear infinite}
+#k.hasw .nm{order:2;font-size:2.8em;font-weight:400;letter-spacing:.22em;margin:.55em 0 0 .22em;line-height:1.2;
+  background:none;-webkit-background-clip:border-box;background-clip:border-box;color:rgba(185,199,230,.85);animation:none}
+#k.hasw .pt{order:3}
+.pt{font-weight:400;font-size:1.8em;letter-spacing:.5em;margin:1.1em 0 0 .5em;color:rgba(185,199,230,.75)}
+.sr{position:absolute;left:7.5%;bottom:5%;font-weight:400;font-size:1.6em;letter-spacing:.24em;color:rgba(143,160,196,.75)}
+.ed{position:absolute;right:7.5%;bottom:5%;font-weight:600;font-size:1.6em;letter-spacing:.32em;color:rgba(143,160,196,.75)}
+/* media mode: the shared picture of one material for every number (no number, no serial; centred footer, no pulse) */
+#k.media .tx,#k.media .sr{display:none}#k.media .ed{left:0;right:0;bottom:7%;text-align:center;animation:none;opacity:1}
+.gold .ed{color:#e7c77d;animation:pu 3.2s ease-in-out infinite}
+@keyframes pu{50%{opacity:.5}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<div id="k"><canvas id="cv"></canvas>
+<span class="lg">AVOQ</span><span class="bd" id="bd"></span>
+<div class="tx"><div class="pf">+696</div><div class="nm" id="nm"></div><div class="wd" id="wd"></div><div class="pt" id="pt"></div></div>
+<span class="sr">No.&nbsp;<b id="sr" style="font-weight:400"></b>&nbsp;/&nbsp;99,999</span><span class="ed" id="ed"></span></div>
+<script>
+ST=1;
+// ---- the four looks (colours are a placeholder until the palette is chosen: change only this table)
+const LOOKS=[
+  {base:[.62,.66,.74],hi:[1,1,1],rim:[.45,.65,.95],spec:110,cls:"",au:"110,170,255"},          // ordinary: chrome
+  {base:[.62,.82,.96],hi:[.92,.98,1],rim:[.35,.55,.95],spec:80,cls:"foil",au:"137,207,240"},    // premium: ice platinum
+  {base:[.95,.76,.38],hi:[1,.95,.78],rim:[.85,.55,.20],spec:70,cls:"gold",au:"233,196,106"},    // Genesis: gold
+  {base:[.93,.80,.45],hi:[.85,.97,1],rim:[.45,.80,.98],spec:80,iri:1,cls:"gold",au:"190,200,220"}]; // Genesis + premium: gold + ice
+const prem=T.c==="PREMIUM",look=LOOKS[(T.g?2:0)+(prem?1:0)],$=i=>document.getElementById(i);
+if(window.METAL)Object.assign(look,window.METAL); // palette previews only: try other metals without touching the four looks
+if(T.m&&typeof T.m==="object")Object.assign(look,T.m); // the material the owner picked on chain (preset from brand/knot/materials.json)
+if(look.cls)$("k").classList.add(look.cls);$("k").style.setProperty("--au",look.au);
+// floor glow under the knot (three layers); the Matrix looks glow stronger (.55 / .26 / .09)
+const FL=look.floor||[.30,.13,.05];["--f1","--f2","--f3"].forEach((v,i)=>$("k").style.setProperty(v,FL[i]));
+$("bd").textContent=T.g?(prem?"GENESIS · PREMIUM":"GENESIS"):T.c;if(T.g&&prem)$("bd").classList.add("lg2");
+if(window.BADGE)$("bd").textContent=window.BADGE;
+$("nm").textContent=T.n;$("wd").textContent=T.w;
+// word-first: the word is the big line, the full number sits small under it
+if(T.w){$("k").classList.add("hasw");$("nm").textContent="+696 "+T.n;$("wd").classList.add("hero")}else $("nm").classList.add("hero");
+$("pt").textContent=prem?T.p:"";$("sr").textContent=T.s;$("ed").textContent=T.g?"✦ GENESIS":"";
+if(!T.w)$("wd").style.display="none";if(!prem||!T.p)$("pt").style.display="none";
+// media mode (scripts/capture-material-media.mjs only; the server never sets MEDIA): one picture per material and
+// Genesis mark, shared by every number that picks it, so it carries the material name instead of a number
+if(window.MEDIA){$("k").classList.add("media");if(MEDIA.name)$("bd").textContent=MEDIA.name; // no name: the default look keeps its class badge
+  $("ed").textContent=T.g?"\u2726 GENESIS \u00b7 +696":"+696 \u00b7 AVOQ NUMBER"}
+const KNOT=[[1203,406,287],[1195,334,350],[1172,243,416],[1124,133,475],[1047,15,512],[946,-94,518],[836,-185,495],[728,-253,455],[625,-306,406],[520,-350,348],[409,-385,280],[294,-412,205],[184,-429,130],[87,-437,61],[-3,-440,-2],[-95,-437,-68],[-199,-427,-140],[-313,-408,-217],[-428,-380,-292],[-535,-344,-357],[-635,-302,-412],[-735,-250,-458],[-838,-183,-496],[-944,-95,-517],[-1042,10,-513],[-1120,125,-479],[-1171,240,-417],[-1197,348,-338],[-1203,445,-251],[-1193,530,-162],[-1170,604,-73],[-1136,671,16],[-1090,733,106],[-1030,789,197],[-953,839,288],[-857,878,374],[-742,902,446],[-615,906,496],[-482,889,519],[-352,854,514],[-227,802,486],[-111,737,440],[-7,664,381],[85,588,317],[163,512,250],[232,435,182],[293,355,113],[349,273,44],[398,189,-25],[440,107,-90],[475,29,-149],[504,-49,-206],[531,-134,-263],[555,-234,-324],[574,-350,-387],[583,-481,-447],[579,-620,-493],[557,-760,-517],[518,-893,-515],[461,-1015,-485],[391,-1119,-429],[310,-1201,-352],[225,-1260,-261],[140,-1297,-164],[57,-1316,-67],[-25,-1319,29],[-106,-1307,124],[-188,-1279,218],[-269,-1232,309],[-350,-1164,391],[-425,-1073,458],[-489,-961,502],[-539,-832,519],[-570,-694,508],[-583,-556,474],[-581,-425,423],[-567,-301,362],[-544,-184,294],[-511,-72,221],[-472,36,145],[-427,135,69],[-379,223,-3],[-330,302,-69],[-277,377,-132],[-219,449,-194],[-155,520,-257],[-86,588,-316],[-12,650,-370],[67,708,-417],[156,764,-460],[261,818,-496],[383,864,-518],[518,896,-515],[653,907,-483],[779,897,-425],[887,868,-350],[976,826,-263],[1050,773,-169],[1110,708,-69],[1155,636,32],[1185,563,124],[1199,495,200],[1203,432,263]], HW=0.155, HT=0.075;
+const EDGE=3.2;
+function ribbon(ctrl,hw,ht,segs,sides){
+  const M=ctrl.length,cr=(a,b,c,d,t)=>a.map((_,i)=>.5*(2*b[i]+(-a[i]+c[i])*t+(2*a[i]-5*b[i]+4*c[i]-d[i])*t*t+(-a[i]+3*b[i]-3*c[i]+d[i])*t*t*t));
+  const C=[];for(let k=0;k<segs;k++){const u=k/segs*M,i=Math.floor(u);C.push(cr(ctrl[(i-1+M)%M],ctrl[i],ctrl[(i+1)%M],ctrl[(i+2)%M],u-i))}
+  const nrm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)},cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const e=EDGE,prof=[];
+  for(let j=0;j<sides;j++){const a=j/sides*2*Math.PI,c=Math.cos(a),s=Math.sin(a);
+    const x=hw*Math.sign(c)*Math.pow(Math.abs(c),2/e),y=ht*Math.sign(s)*Math.pow(Math.abs(s),2/e);
+    let nx=Math.sign(x)*Math.pow(Math.abs(x/hw),e-1)/hw,ny=Math.sign(y)*Math.pow(Math.abs(y/ht),e-1)/ht;const l=Math.hypot(nx,ny)||1;
+    prof.push([x,y,nx/l,ny/l])}
+  const pos=[],nor=[],idx=[];
+  for(let k=0;k<=segs;k++){const c=C[k%segs],t=nrm(C[(k+1)%segs].map((v,i)=>v-C[(k-1+segs)%segs][i]));const w=nrm(cross(t,[0,0,1])),th=cross(t,w);
+    for(let j=0;j<=sides;j++){const[x,y,nx,ny]=prof[j%sides];pos.push(c[0]+w[0]*x+th[0]*y,c[1]+w[1]*x+th[1]*y,c[2]+w[2]*x+th[2]*y);nor.push(w[0]*nx+th[0]*ny,w[1]*nx+th[1]*ny,w[2]*nx+th[2]*ny)}}
+  for(let k=0;k<segs;k++)for(let j=0;j<sides;j++){const a=k*(sides+1)+j,b=a+sides+1;idx.push(a,b,a+1,b,b+1,a+1)}
+  // v2: baked ambient occlusion. A vertex close to another part of the knot (a crossing) gets darker, like a real
+  // metal object where one strand shades the one beneath it.
+  const ao=new Float32Array(pos.length/3),win=Math.round(segs*.07);
+  for(let k=0;k<=segs;k++)for(let j=0;j<=sides;j++){const v=k*(sides+1)+j,px=pos[v*3],py=pos[v*3+1],pz=pos[v*3+2];let dm=9;
+    for(let m=0;m<segs;m+=2){let dk=Math.abs(m-k%segs);dk=Math.min(dk,segs-dk);if(dk<win)continue;const q=C[m],d=Math.hypot(px-q[0],py-q[1],pz-q[2]);if(d<dm)dm=d}
+    const s=Math.min(Math.max((dm-.10)/(.46-.10),0),1);ao[v]=1-.62*(1-s*s*(3-2*s))}
+  return{pos:new Float32Array(pos),nor:new Float32Array(nor),ao,idx:new Uint16Array(idx)}}
+
+const VS=`attribute vec3 p;attribute vec3 n;attribute float ao;uniform mat4 M,P;uniform float shellH;varying vec3 vN,vV,vP;varying float vA;void main(){vec4 w=M*vec4(p+n*shellH,1.);vN=mat3(M)*n;vV=-w.xyz;vP=p;vA=ao;gl_Position=P*w;}`;
+const FS=`precision highp float;varying vec3 vN,vV,vP;varying float vA;uniform vec3 base,hi,rim,iriC;uniform float neu;uniform float spec,iri,time,refl,fy,mat,layer;uniform sampler2D glyphs;
+float box(vec3 r,vec3 d,float k){return smoothstep(k,1.,dot(r,normalize(d)));}
+// v2 studio: dark navy room, overhead softbox, a tall key strip left, a cooler fill strip right, horizon glow, floor bounce
+vec3 envNavy(vec3 r){float y=r.y;vec3 c=mix(vec3(.015,.03,.07),vec3(.10,.18,.36),smoothstep(-.7,.3,y));
+c+=vec3(1.)*smoothstep(.6,.97,y)*1.15;
+c+=vec3(1.,.98,.95)*box(r,vec3(-.8,.35,.45),.94)*2.0;
+c+=vec3(.78,.88,1.)*box(r,vec3(.85,.12,.5),.955)*1.5;
+c+=vec3(.9,.95,1.)*smoothstep(.985,1.,abs(cos(atan(r.z,r.x)*2.+.6)))*smoothstep(-.2,.4,y)*1.1;
+c+=vec3(.35,.55,.9)*exp(-abs(y)*9.)*.8;c+=vec3(.2,.32,.6)*smoothstep(-.3,-.95,y)*.3;return c;}
+// neutral/warm softbox studio, only what the metal reflects (the visible background stays navy)
+vec3 envWarm(vec3 r){float y=r.y;vec3 c=mix(vec3(.025,.022,.02),vec3(.17,.16,.15),smoothstep(-.7,.3,y));
+c+=vec3(1.,.96,.90)*smoothstep(.55,.95,y)*1.35;
+c+=vec3(1.,.93,.82)*box(r,vec3(-.8,.35,.45),.93)*2.2;
+c+=vec3(.95,.95,.95)*box(r,vec3(.85,.12,.5),.95)*1.5;
+float g=clamp(1.-length((r.xy-vec2(-.18,.22))*vec2(1.5,.9)),0.,1.);c+=vec3(1.,.95,.88)*smoothstep(.55,1.,r.z)*g*g;
+c+=vec3(.45,.40,.34)*exp(-abs(y)*9.)*.6;return c;}
+vec3 env(vec3 r){return neu>0.?mix(envNavy(r),envWarm(r),neu):envNavy(r);}
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+// material: 0 metal, 1 vantablack, 2 crystal, 3 diamond, 4 ice, 5 lava
+float h3(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float vn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 x){return vn(x)*.55+vn(x*2.1)*.3+vn(x*4.3)*.15;}
+float vd1;
+vec4 vor(vec3 p){vec3 ip=floor(p),fp=fract(p);float d1=9.,d2=9.;vec3 cid=vec3(0.);
+for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++){vec3 g=vec3(float(x),float(y),float(z));vec3 id=ip+g;vec3 o=vec3(h3(id),h3(id+7.1),h3(id+13.7));float d=length(g+o-fp);if(d<d1){d2=d1;d1=d;cid=id;}else if(d<d2){d2=d;}}
+vd1=d1;return vec4(cid,d2-d1);}
+vec3 rj(vec3 id){return vec3(h3(id),h3(id+3.),h3(id+9.))-.5;}
+void main(){vec3 N=normalize(vN),V=normalize(vV),R=reflect(-V,N);float nv=max(dot(N,V),0.);
+vec3 L=normalize(vec3(.4,.9,.6));float rl=max(dot(R,L),0.);vec3 c;float A=1.;
+if(mat<.5){
+vec3 t=base;if(iri>.5){float h=nv*3.+time*.4;t=mix(base,iriC,.5+.5*sin(h));}
+vec3 F=t+(1.-t)*pow(1.-nv,5.);vec3 e=env(R);c=e*F*smoothstep(-.05,1.2,dot(e,vec3(.33)))*1.6;
+c+=hi*(pow(rl,spec)*1.3+pow(rl,spec*7.)*2.6);
+c+=rim*pow(1.-nv,3.)*.75;float sat=max(t.r,max(t.g,t.b))-min(t.r,min(t.g,t.b));c+=t*sat*(.22+.18*N.y)*(.6+.4*nv);c*=mix(.30,1.,vA);
+}else if(mat<1.5){
+vec3 e=env(R);c=base+rim*pow(1.-nv,5.)*2.2+hi*pow(rl,spec*2.)*.5*smoothstep(.2,1.,dot(e,vec3(.33)));
+}else if(mat<3.5){
+bool dia=mat>2.5;vec3 Nn=dia?normalize(floor(N*3.+.5)/3.+N*.25):N;vec3 Rr=reflect(-V,Nn);float nf=max(dot(Nn,V),0.);float fr=.04+.96*pow(1.-nf,5.);
+float k=dia?.07:.025;vec3 rc=vec3(env(refract(-V,Nn,1./(1.45-k))).r,env(refract(-V,Nn,1./1.45)).g,env(refract(-V,Nn,1./(1.45+k))).b);
+float rs=max(dot(Rr,L),0.);c=rc*base*1.05+env(Rr)*fr*1.5+hi*(pow(rs,spec)*(dia?4.:2.)+pow(rs,spec*6.)*(dia?8.:3.));
+if(dia){vec3 fire=.5+.5*cos(6.2832*(nf*2.5+dot(Nn,vec3(.7,.3,.5))+vec3(0.,.33,.67)));c+=fire*(.35+fr*1.2);float sp=pow(h3(floor(vP*60.)+floor(time*3.)),40.);c+=vec3(1.)*sp*3.*smoothstep(.3,1.,nf);}
+c+=rim*pow(1.-nv,3.)*(dia?.45:.9);c*=mix(.55,1.,vA);A=dia?.94:.22+fr*.78;
+}else if(mat<4.5){
+vec3 rc=env(refract(-V,N,.76));float fr=pow(1.-nv,3.);float fz=fbm(vP*9.);
+vec3 frost=mix(base,vec3(.92,.97,1.),.55)*(.55+.45*N.y);c=mix(rc*base*.8,frost,.6+.3*fz)+env(R)*fr*.45+hi*pow(rl,spec)*.9+vec3(.55,.85,1.)*pow(nv,2.)*.35*(.4+fz);c*=mix(.5,1.,vA);A=.96;
+}else if(mat<5.5){
+float n=fbm(vP*7.+vec3(0.,time*.06,0.));float crack=1.-smoothstep(0.,.06,abs(n-.5));float pulse=.72+.28*sin(time*1.7+n*9.);
+vec3 rock=base*(.3+.9*max(dot(N,L),0.))+env(R)*.05;rock*=mix(.35,1.,vA);
+c=rock+vec3(1.,.32,.04)*crack*2.4*pulse+vec3(1.,.75,.35)*pow(crack,5.)*1.6+rim*pow(1.-nv,3.)*.35;
+}else if(mat<6.5){
+// forged carbon: matte black flakes, each tilted its own way, thin clear coat
+vec3 q=vP*22.;vec3 cell=floor(q+.6*vec3(vn(q*.37),vn(q*.41+3.),vn(q*.43+7.)));vec3 j=vec3(h3(cell),h3(cell+11.),h3(cell+23.))-.5;
+vec3 Nf=normalize(N+j*.9);vec3 Rf=reflect(-V,Nf);float sh=pow(max(dot(Rf,L),0.),14.);float g=.35+.9*h3(cell+5.);
+c=base*(.6+.8*g)+vec3(.55,.58,.62)*sh*.55*g+env(Rf)*.035;float fc=.04+.96*pow(1.-nv,5.);c+=env(R)*fc*.55+hi*pow(rl,spec*4.)*1.4;c*=mix(.3,1.,vA);
+}else if(mat<7.5){
+// black marble with gold veins
+float w=sin(dot(vP,vec3(2.1,1.3,.8))*4.+fbm(vP*2.5)*5.+fbm(vP*7.)*1.2);float vein=1.-smoothstep(.0,.05,abs(w));float w2=sin(dot(vP,vec3(-.9,1.7,1.2))*6.+fbm(vP*3.+9.)*6.);vein=max(vein,(1.-smoothstep(.0,.03,abs(w2)))*.8);vein*=smoothstep(.15,.4,fbm(vP*1.7+5.));
+vec3 stone=base*(.5+.6*fbm(vP*12.));float fc=.04+.96*pow(1.-nv,5.);vec3 gold=vec3(1.,.78,.38);
+c=stone+env(R)*fc*.9+hi*pow(rl,spec*3.)*1.6;c=mix(c,env(R)*gold*1.5+gold*.12+hi*pow(rl,40.)*1.2,clamp(vein,0.,1.));c*=mix(.3,1.,vA);
+}else if(mat<8.5){
+// damascus steel: flowing layers of dark and bright steel
+float b=sin((vP.x*1.3+vP.y*.6+vP.z*.9)*34.+fbm(vP*1.6)*7.+sin(vP.y*9.)*1.5);float k=smoothstep(-.2,.2,b);float etch=1.-smoothstep(.0,.12,abs(b));
+vec3 t=mix(base*.35,base*1.15,k);vec3 F=t+(1.-t)*pow(1.-nv,5.);vec3 e=env(R);c=e*F*1.4+hi*(pow(rl,spec)*1.1+pow(rl,spec*6.)*2.)*(.5+.5*k)+rim*pow(1.-nv,3.)*.5;c*=1.-etch*.45;c*=mix(.3,1.,vA);
+}else if(mat<9.5){
+// meteorite: crossing crystal plates (Widmanstatten), each plate its own angle
+vec3 q=vP*9.;float p1=fract(dot(q,vec3(.8,.5,.3))),p2=fract(dot(q,vec3(-.3,.9,.4))),p3=fract(dot(q,vec3(.4,-.2,.9)));
+vec3 id=floor(vec3(dot(q,vec3(.8,.5,.3)),dot(q,vec3(-.3,.9,.4)),dot(q,vec3(.4,-.2,.9))));vec3 j=vec3(h3(id),h3(id+9.),h3(id+17.))-.5;
+float line=min(min(abs(p1-.5),abs(p2-.5)),abs(p3-.5));float edge=1.-smoothstep(.0,.018,line);
+vec3 Nm=normalize(N+j*.5);vec3 Rm=reflect(-V,Nm);vec3 t=base*(.7+.6*h3(id+3.));vec3 F=t+(1.-t)*pow(1.-max(dot(Nm,V),0.),5.);
+c=env(Rm)*F*1.5+hi*pow(max(dot(Rm,L),0.),spec)*1.6;c=mix(c,c*.35,edge);c*=mix(.3,1.,vA);
+}else if(mat<10.5){
+// white ceramic: deep milky white, glossy glaze
+float d=max(dot(N,L),0.);float wrap=(dot(N,L)+.35)/1.35;vec3 body=base*(.18+.82*max(wrap,0.))*(.85+.15*N.y);
+float fc=.04+.96*pow(1.-nv,5.);c=body+env(R)*fc*.9+hi*(pow(rl,spec)*1.2+pow(rl,spec*8.)*2.5);c*=mix(.45,1.,vA);
+}else if(mat<11.5){
+// smoked amber glass: see-through whisky glass, warm glow inside
+vec3 rc=env(refract(-V,N,.68));float fr=.04+.96*pow(1.-nv,5.);float th=pow(nv,1.5);
+c=rc*base*1.4+base*vec3(1.,.55,.2)*th*.55+env(R)*fr*1.3+hi*(pow(rl,spec)*1.5+pow(rl,spec*6.)*3.);c+=rim*pow(1.-nv,3.)*.5;c*=mix(.55,1.,vA);A=.55+fr*.45;
+}else if(mat<12.5){
+// black pearl: dark nacre with emerald, blue and violet sheen at the edges
+float fr=pow(1.-nv,1.4);vec3 film=.5+.5*cos(6.2832*(nv*1.2+fbm(vP*4.)*.5+vec3(.38,.55,.75)));
+float d=max(dot(N,L),0.);c=base*(.5+.7*d)+film*fr*1.35+film*.06+env(R)*(.05+.5*pow(1.-nv,5.))+hi*(pow(rl,spec)*.9+pow(rl,spec*6.)*1.4);c*=mix(.4,1.,vA);
+}else if(mat<13.5||(mat>15.5&&mat<16.5)){
+// fur (13) and grass/moss (16): shells; base layer is the skin, upper layers keep only strands
+bool gr=mat>15.5;float dens=gr?95.:150.;vec3 q=vP*dens;vec3 cl=floor(q);vec3 f=fract(q)-.5;float hgt=gr?(.35+.65*h3(cl)):(.55+.45*h3(cl));
+if(layer>0.){float r=length(f.xy+f.yz*.5);if(layer>hgt||r>.48*(1.-layer*.85))discard;}
+float d=max(dot(N,L),0.);float tip=layer;vec3 col=gr?mix(base*.35,base*1.25+vec3(.08,.1,0.),tip):mix(base*.4,base*1.35,tip);
+col*=.75+.5*h3(cl+3.);c=col*(.35+.75*d)+rim*pow(1.-nv,2.)*.35*tip+hi*pow(rl,gr?20.:8.)*.18*tip;c*=mix(.35,1.,vA);
+}else if(mat<14.5){
+// velvet: dark core, soft bright sheen at the edges, slight crush
+float cr=fbm(vP*6.);float sh=pow(1.-nv,2.2)*(.7+.6*cr);float d=max(dot(N,L),0.);
+c=base*(.25+.55*d)*(.8+.4*cr)+mix(base,vec3(1.),.35)*sh*1.1;c*=mix(.35,1.,vA);
+}else if(mat<15.5){
+// desert sand: fine grains, warm, tiny glints
+vec3 q=vP*180.;float gN=h3(floor(q));vec3 Ng=normalize(N+(vec3(h3(floor(q)+1.),h3(floor(q)+2.),h3(floor(q)+3.))-.5)*.6);
+float d=max(dot(Ng,L),0.);float dune=fbm(vP*4.);c=base*(.3+.8*d)*(.85+.3*gN)*(.85+.3*dune);
+float gl=pow(max(dot(reflect(-V,Ng),L),0.),60.)*step(.93,gN);c+=vec3(1.,.95,.8)*gl*2.;c*=mix(.35,1.,vA);
+}else if(mat<17.5){
+// peacock feather: barbs running across the tube, iridescent eye colours
+float t=dot(vP,vec3(.6,.7,.4));float barb=.5+.5*sin(t*140.+fbm(vP*8.)*3.);float rach=1.-smoothstep(.0,.02,abs(fract(t*6.)-.5));
+vec3 film=.5+.5*cos(6.2832*(nv*1.6+fbm(vP*3.)*.6+vec3(.55,.35,.15)));float d=max(dot(N,L),0.);
+c=mix(base,film,.75)*(.25+.75*d)*(.55+.45*barb)+film*pow(1.-nv,2.)*.6+vec3(.9,.85,.6)*rach*.5+hi*pow(rl,40.)*.4;c*=mix(.35,1.,vA);
+}else if(mat<18.5){
+// knitted wool: chunky knit loops and soft fuzz
+vec3 q=vP*vec3(38.,38.,38.);float a=sin(q.x+q.y*.6)*sin(q.z*1.2+q.y*.8);float loop=smoothstep(-.2,.9,abs(a));
+float fz=fbm(vP*60.);float d=max(dot(N,L),0.);c=base*(.25+.75*d)*(.55+.55*loop)*(.85+.3*fz)+base*pow(1.-nv,2.)*.35;c*=mix(.3,1.,vA);
+// materials 22-29 (same code as the gallery pages 32-39). They come before the matrix branches,
+// which test mat>20.5 / mat>19.5; materials 0-21 take exactly the same branches as before.
+}else if(mat>21.5 && mat<22.5){
+// mosaic: small glossy glass tiles, each its own tint and tilt, dark grout between
+vec4 v=vor(vP*13.);vec3 id=v.xyz;float e=v.w;float tile=smoothstep(.05,.14,e);float h=h3(id+1.);
+vec3 col=mix(base*.55,base*1.7,h);col=mix(col,vec3(.95,.72,.3)*.6,step(.88,h3(id+5.)));
+vec3 Nt=normalize(N+rj(id)*.55);vec3 Rt=reflect(-V,Nt);float d=max(dot(Nt,L),0.);float nvt=max(dot(Nt,V),0.);
+c=col*(.22+.85*d)*tile+env(Rt)*(.08+.55*pow(1.-nvt,3.))*tile+hi*pow(max(dot(Rt,L),0.),spec)*1.5*tile+base*.05*(1.-tile);c*=mix(.35,1.,vA);
+}else if(mat>22.5 && mat<23.5){
+// dragon scales: overlapping bronze-green scales, lit edges, shadowed seams
+vec4 v=vor(vP*11.);vec3 id=v.xyz;float e=v.w;float h=h3(id+2.);
+vec3 Ns=normalize(N+vec3(rj(id).x,rj(id).y*.5-.25,rj(id).z)*.9);vec3 Rs=reflect(-V,Ns);float nvs=max(dot(Ns,V),0.);
+vec3 col=mix(base*.4,base*1.5,h);float ao=smoothstep(0.,.3,e);float edge=exp(-e*22.);
+vec3 F=col+(1.-col)*pow(1.-nvs,5.);c=env(Rs)*F*1.3*ao+col*.18*ao+hi*(pow(max(dot(Rs,L),0.),spec)*1.4)*ao+rim*edge*.55;c*=mix(.3,1.,vA);
+}else if(mat>23.5 && mat<24.5){
+// shattered mirror: sharp facets of polished silver, each at its own angle, dark cracks
+vec4 v=vor(vP*7.);vec3 id=v.xyz;float e=v.w;float crack=smoothstep(.0,.03,e);
+vec3 Nf=normalize(N+rj(id)*1.3);vec3 Rf=reflect(-V,Nf);float F=.55+.45*pow(1.-max(dot(Nf,V),0.),4.);
+vec3 tint=mix(base*.8,base*1.3,h3(id+4.));c=env(Rf)*tint*F*1.5*crack+hi*pow(max(dot(Rf,L),0.),spec)*1.8*crack+vec3(.01,.012,.02)*(1.-crack);c*=mix(.35,1.,vA);
+}else if(mat>24.5 && mat<25.5){
+// river pebbles: rounded stones in many colours, wet sheen, dark gaps
+vec4 v=vor(vP*8.);vec3 id=v.xyz;float e=v.w;float rnd=sqrt(smoothstep(0.,.5,e));float h=h3(id+1.);
+vec3 col=mix(base*.5,base*1.5,h);col=mix(col,col*vec3(1.2,.95,.8),step(.6,h3(id+6.)));col*=.85+.3*fbm(vP*30.);
+vec3 Np=normalize(N+rj(id)*.35);float d=max(dot(Np,L),0.);vec3 Rp=reflect(-V,Np);
+c=col*(.2+.85*d)*rnd+env(Rp)*.12*rnd+hi*pow(max(dot(Rp,L),0.),spec)*.9*rnd+base*.03*(1.-rnd);c*=mix(.3,1.,vA);
+}else if(mat>25.5 && mat<26.5){
+// gold flakes: hundreds of tiny foil flakes, each lit from its own angle, over dark lacquer
+vec4 v=vor(vP*34.);vec3 id=v.xyz;float e=v.w;float cover=step(.28,h3(id+8.));
+vec3 Nf=normalize(N+rj(id)*1.6);vec3 Rf=reflect(-V,Nf);float F=.6+.4*pow(1.-max(dot(Nf,V),0.),4.);
+vec3 gold=mix(vec3(1.,.62,.2),vec3(1.,.85,.5),h3(id+2.));float gl=pow(max(dot(Rf,L),0.),spec*.5);
+vec3 flake=gold*env(Rf)*F*1.5+gold*gl*1.8;flake*=smoothstep(.0,.06,e);
+float d=max(dot(N,L),0.);vec3 lac=base*(.3+.6*d)+env(R)*.05;c=mix(lac,flake,cover);c*=mix(.35,1.,vA);
+}else if(mat>26.5 && mat<27.5){
+// sequins: round iridescent discs, each tilted, overlapping like fish scales
+vec4 v=vor(vP*18.);vec3 id=v.xyz;float disc=1.-smoothstep(.38,.46,vd1);
+vec3 Nq=normalize(N+rj(id)*.9);vec3 Rq=reflect(-V,Nq);float nvq=max(dot(Nq,V),0.);
+vec3 film=.5+.5*cos(6.2832*(nvq*1.3+h3(id)*.6+vec3(.0,.33,.67)));vec3 col=mix(base*1.4,film,.55);
+c=col*(.25+.9*max(dot(Nq,L),0.))*disc+env(Rq)*.35*disc+hi*pow(max(dot(Rq,L),0.),spec)*1.5*disc+base*.1*(1.-disc);c*=mix(.35,1.,vA);
+}else if(mat>27.5 && mat<28.5){
+// crystal druse: a cluster of sharp crystal tips, deep purple, sparkling
+vec4 v=vor(vP*15.);vec3 id=v.xyz;float e=v.w;float h=h3(id+1.);
+vec3 Nc=normalize(N+rj(id)*1.9);vec3 Rc=reflect(-V,Nc);float nvc=max(dot(Nc,V),0.);
+vec3 col=mix(base*.5,base*1.8,h);float sp=pow(max(dot(Rc,L),0.),30.)*(.55+.45*sin(time*2.+h*40.));
+float fr=.04+.96*pow(1.-nvc,4.);c=col*(.3+.8*max(dot(Nc,L),0.))*smoothstep(.0,.08,e)+env(Rc)*fr*1.2+hi*sp*2.2+rim*pow(1.-nvc,2.)*.4;c*=mix(.35,1.,vA);
+}else if(mat>28.5 && mat<29.5){
+// pixel cubes: the knot built from tiny cubes, bevelled, a few glowing
+vec3 q=vP*26.;vec3 cl=floor(q);vec3 f=fract(q);float m=min(min(min(f.x,1.-f.x),min(f.y,1.-f.y)),min(f.z,1.-f.z));
+float bev=smoothstep(0.,.14,m);float h=h3(cl+1.);vec3 Nn=normalize(floor(N*2.+.5)+N*.35);vec3 Rn=reflect(-V,Nn);
+vec3 col=mix(base*.45,base*1.6,h);float glow=step(.94,h3(cl+7.));
+c=col*(.25+.8*max(dot(Nn,L),0.))*(.55+.45*bev)+env(Rn)*.25*bev+hi*pow(max(dot(Rn,L),0.),spec)*.9*bev+rim*glow*(.9+.4*sin(time*2.+h*30.));c*=mix(.35,1.,vA);
+}else if(mat>20.5){
+// MATRIX (mat 21, gallery 31 and the colour variants 45-49): real characters (digits, latin, katakana, symbols) from a glyph atlas,
+// falling down the knot; colour from iriC, neon halo on the head glyphs only, Fresnel rim
+vec3 q=vP*11.;float cx=q.x+q.z*.7;float col=floor(cx);float sp=.5+1.2*h3(vec3(col,1.,7.));float yy=q.y+time*sp*2.6;float row=floor(yy);
+float gi=floor(h3(vec3(col,row,floor(time*(2.+3.*h3(vec3(col,row,5.)))+h3(vec3(col,row,3.))*9.)))*256.);vec2 cf=fract(vec2(cx,yy));
+vec2 uv=(vec2(mod(gi,16.),floor(gi/16.))+vec2(cf.x,cf.y)*.76+.12)/16.;float gly=texture2D(glyphs,uv).r;
+float on=step(.3,h3(vec3(col,row,11.)));float trail=fract((row+h3(vec3(col,0.,0.))*40.)/14.);float head=smoothstep(.92,1.,trail);float fade=pow(trail,3.4);
+vec3 ic=iriC/max(max(iriC.r,iriC.g),iriC.b);float gb=(texture2D(glyphs,uv+vec2(.0017,0.)).r+texture2D(glyphs,uv-vec2(.0055,0.)).r+texture2D(glyphs,uv+vec2(0.,.0017)).r+texture2D(glyphs,uv-vec2(0.,.0055)).r+texture2D(glyphs,uv+vec2(.003,.003)).r+texture2D(glyphs,uv-vec2(.0095,.0095)).r)/6.;vec3 hc=mix(ic,hi,.85);vec3 g=ic*gly*on*(.1+.9*fade)*1.9+ic*gb*on*(.1+.9*fade)*.35+hc*head*gly*2.6+ic*gb*head*1.3;
+float fc=.04+.96*pow(1.-nv,5.);c=base+g+env(R)*fc*.3+ic*pow(1.-nv,2.5)*.28+hi*pow(rl,spec*3.)*.5;c*=mix(.55,1.,vA);
+}else if(mat>19.5){
+// CIPHER RAIN (mat 20, gallery 30, not in collection 1): black glass with blocky green code rain flowing down the knot
+vec3 q=vP*vec3(46.,46.,46.);float col=floor(q.x+q.z*.7);float sp=.6+1.4*h3(vec3(col,1.,7.));float yy=q.y+time*sp*9.;float row=floor(yy);
+float glyph=step(.45,h3(vec3(col,row,floor(time*6.+h3(vec3(col,row,3.))*7.))));vec2 cf=fract(vec2(q.x+q.z*.7,yy));float cell=step(.12,cf.x)*step(cf.x,.88)*step(.1,cf.y)*step(cf.y,.9);
+float trail=fract((row+h3(vec3(col,0.,0.))*40.)/22.);float head=smoothstep(.9,1.,trail);float fade=pow(trail,2.2);
+vec3 g=vec3(.2,1.,.45)*glyph*cell*fade*1.6+vec3(.85,1.,.9)*head*glyph*cell*1.8;
+float fc=.04+.96*pow(1.-nv,5.);c=base+g+env(R)*fc*.35+vec3(.3,1.,.5)*pow(1.-nv,4.)*.18+hi*pow(rl,spec*3.)*.6;c*=mix(.5,1.,vA);
+}else{
+// leather: pebbled grain, low satin sheen
+vec3 q=vP*70.;float pb=vn(q)*.6+vn(q*2.3)*.4;vec3 Nl=normalize(N+(vec3(vn(q+1.),vn(q+2.),vn(q+3.))-.5)*.45);
+float d=max(dot(Nl,L),0.);float sat=pow(max(dot(reflect(-V,Nl),L),0.),25.);c=base*(.3+.7*d)*(.8+.35*pb)+vec3(1.,.95,.9)*sat*.35+env(reflect(-V,Nl))*.06;c*=mix(.3,1.,vA);
+}
+c=aces(c*.95);float a=A;if(refl>.5){float d=fy-(-vV.y);a=A*.62*exp(-d*2.4)*smoothstep(0.,.03,d);c=c*1.15+vec3(.02,.04,.09);}gl_FragColor=vec4(pow(c,vec3(.92)),a);}`;
+const mul=(a,b)=>{const o=new Array(16).fill(0);for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)o[j*4+i]+=a[k*4+i]*b[j*4+k];return o};
+const rotY=a=>{const c=Math.cos(a),s=Math.sin(a);return[c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1]},rotX=a=>{const c=Math.cos(a),s=Math.sin(a);return[1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1]};
+const rotZ=a=>{const c=Math.cos(a),s=Math.sin(a);return[c,s,0,0,-s,c,0,0,0,0,1,0,0,0,0,1]},tr=(x,y,z)=>[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1];
+const persp=(f,a,n,fa)=>{const t=1/Math.tan(f/2);return[t/a,0,0,0,0,t,0,0,0,0,(fa+n)/(n-fa),-1,0,0,2*fa*n/(n-fa),0]};
+
+const cv=$("cv"),gl=cv.getContext("webgl",{antialias:true,alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true});
+// Hero form (material 44 HERO STEEL): the website hero's knot mesh (hero-knot.js, a 640 x 72 lattice) drawn with this card's
+// shader and lighting, as on the gallery pages. Loaded only for those materials; any failure falls back to the card knot.
+async function heroMesh(){
+  if(!window.AVOQ_HERO_KNOT){await new Promise((ok,no)=>{const e=document.createElement("script");e.src=window.HERO_KNOT_URL||"/avoq/card/hero-knot.js";e.onload=ok;e.onerror=no;document.head.appendChild(e)})}
+  const H=window.AVOQ_HERO_KNOT;if(!H||!window.DecompressionStream)return null;
+  const bin=Uint8Array.from(atob(H.d),c=>c.charCodeAt(0));
+  const d=new Uint16Array(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  const A=H.A,B=H.B,K=H.K,n=A*B,pos=new Float32Array(n*3);
+  for(let k=0;k<3;k++)for(let j=0;j<B;j++){let d1=0,q=0;for(let i=0;i<A;i++){d1=(d1+d[k*n+j*A+i])&65535;q=(q+d1)&65535;pos[(j*A+i)*3+k]=q/65535*H.sc+H.mn[k]}}
+  const g=(i,j)=>{if(j>=B){i+=K;j-=B}return j*A+i%A},idx=new Uint16Array(n*6);let t=0;
+  for(let j=0;j<B;j++)for(let i=0;i<A;i++){const x=g(i,j),xu=g(i+1,j),xv=g(i,j+1),xuv=g(i+1,j+1);idx[t++]=x;idx[t++]=xu;idx[t++]=xv;idx[t++]=xu;idx[t++]=xuv;idx[t++]=xv}
+  return{pos,idx};
+}
+// same fit as the gallery pages: centred, scaled to the card knot's radius, smooth normals turned outwards
+function heroFit(H,G0){
+  const P=H.pos,I=H.idx,n=P.length/3,N=new Float32Array(P.length);
+  for(let t=0;t<I.length;t+=3){const a=I[t]*3,b=I[t+1]*3,c=I[t+2]*3,ux=P[b]-P[a],uy=P[b+1]-P[a+1],uz=P[b+2]-P[a+2],vx=P[c]-P[a],vy=P[c+1]-P[a+1],vz=P[c+2]-P[a+2],nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;N[a]+=nx;N[a+1]+=ny;N[a+2]+=nz;N[b]+=nx;N[b+1]+=ny;N[b+2]+=nz;N[c]+=nx;N[c+1]+=ny;N[c+2]+=nz}
+  for(let i=0;i<N.length;i+=3){const l=-(Math.hypot(N[i],N[i+1],N[i+2])||1);N[i]/=l;N[i+1]/=l;N[i+2]/=l}
+  let R0=0;for(let i=0;i<G0.pos.length;i+=3)R0=Math.max(R0,Math.hypot(G0.pos[i],G0.pos[i+1],G0.pos[i+2]));
+  const c=[0,0,0];for(let i=0;i<P.length;i+=3){c[0]+=P[i];c[1]+=P[i+1];c[2]+=P[i+2]}c[0]/=n;c[1]/=n;c[2]/=n;
+  let R1=0;for(let i=0;i<P.length;i+=3)R1=Math.max(R1,Math.hypot(P[i]-c[0],P[i+1]-c[1],P[i+2]-c[2]));
+  const k=R0/R1,pos=new Float32Array(P.length);for(let i=0;i<P.length;i+=3){pos[i]=(P[i]-c[0])*k;pos[i+1]=(P[i+1]-c[1])*k;pos[i+2]=(P[i+2]-c[2])*k}
+  return{pos,nor:N,ao:new Float32Array(n).fill(1),idx:I};
+}
+var DY=6;let cardReadyOk;window.cardReady=new Promise(r=>{cardReadyOk=r}); // PNG/MP4 export waits for the knot (the hero form loads first)
+const startGL=HM=>{if(gl){
+const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o};
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);gl.useProgram(pr);
+const G0=ribbon(KNOT.map(p=>p.map(v=>v/1000)),HW,HT,600,56),G=HM?heroFit(HM,G0):G0;
+const buf=(d,n,z)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,d,gl.STATIC_DRAW);const l=gl.getAttribLocation(pr,n);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,z,gl.FLOAT,false,0,0)};
+buf(G.pos,"p",3);buf(G.nor,"n",3);buf(G.ao,"ao",1);
+const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,G.idx,gl.STATIC_DRAW);
+const U=n=>gl.getUniformLocation(pr,n);gl.enable(gl.DEPTH_TEST);
+gl.uniform3fv(U("base"),look.base);gl.uniform3fv(U("hi"),look.hi);gl.uniform3fv(U("rim"),look.rim);gl.uniform1f(U("spec"),look.spec);gl.uniform1f(U("iri"),look.iri||0);gl.uniform3fv(U("iriC"),look.iriC||[.55,.85,1]);gl.uniform1f(U("neu"),look.neu||0);gl.uniform1f(U("mat"),look.mat||0);
+if(look.mat===21){const A=document.createElement("canvas");A.width=A.height=1024;const x=A.getContext("2d");x.fillStyle="#000";x.fillRect(0,0,1024,1024);
+  let ch="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-*=<>$#@%&:;!?";for(let k=0x30A2;k<=0x30F3;k++)ch+=String.fromCharCode(k);
+  x.fillStyle="#fff";x.textAlign="center";x.textBaseline="middle";x.font="bold 46px Menlo,Monaco,'Hiragino Kaku Gothic ProN',monospace";
+  for(let i=0;i<256;i++){const c=ch[i%ch.length];x.save();x.translate((i%16)*64+32,Math.floor(i/16)*64+34);if(i%3===0)x.scale(-1,1);x.fillText(c,0,0);x.restore()}
+  const tx=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tx);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,A);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.uniform1i(U("glyphs"),0)}
+DY=+(window.DROP??6); // set here, declared before startGL: the PNG and MP4 export outside this function read it too // default 6% lower; DROP=0 gives the original height
+$("k").style.setProperty("--dy",DY+"%"); // DROP: lower the knot and floor by this % of the card
+const KY=1.05-DY*.0656,FY=-.08-DY*.0656; // knot centre height, floor height
+let drag=0,last=0,user=0;
+cv.onpointerdown=e=>{drag=1;last=e.clientX;cv.setPointerCapture(e.pointerId)};cv.onpointermove=e=>{if(drag){user+=(e.clientX-last)*.01;last=e.clientX}};cv.onpointerup=()=>drag=0;
+const draw=(sp0,tSec,W,H)=>{const d=Math.min(devicePixelRatio||1,2),w=W||cv.clientWidth*d|0,h=H||cv.clientHeight*d|0;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(16640);
+  const sp=sp0+Math.PI-.0611;$("k").style.setProperty("--ax",(50+sp0*9)+"%"); // seen from behind at the chosen angle, 180 minus 3.5 degrees; ?still stops the sway
+  const M=mul(tr(0,KY,-10.6),mul(rotX(.16),mul(rotY(sp),rotZ(Math.PI))));
+  gl.uniformMatrix4fv(U("P"),false,new Float32Array(persp(.6,w/h,.1,100)));gl.uniform1f(U("time"),tSec);
+  if(ST){const R=mul(tr(0,FY,0),mul([1,0,0,0,0,-1,0,0,0,0,1,0,0,0,0,1],mul(tr(0,-FY,0),M)));
+    gl.uniform1f(U("refl"),1);gl.uniform1f(U("fy"),FY);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+    gl.uniformMatrix4fv(U("M"),false,new Float32Array(R));gl.drawElements(gl.TRIANGLES,G.idx.length,gl.UNSIGNED_SHORT,0);gl.depthMask(true);gl.disable(gl.BLEND)}
+  gl.uniform1f(U("refl"),0);gl.uniformMatrix4fv(U("M"),false,new Float32Array(M));
+  gl.drawElements(gl.TRIANGLES,G.idx.length,gl.UNSIGNED_SHORT,0);
+  if(look.shells){for(let k=1;k<=look.shells;k++){gl.uniform1f(U("layer"),k/look.shells);gl.uniform1f(U("shellH"),(look.len||.03)*k/look.shells);gl.drawElements(gl.TRIANGLES,G.idx.length,gl.UNSIGNED_SHORT,0)}
+    gl.uniform1f(U("layer"),0);gl.uniform1f(U("shellH"),0)}
+};
+let freeze=0;window.cardDraw=draw;window.cardFreeze=v=>{freeze=v};
+// ?still stops the sway (link previews, stills); the live card sways 10 s back and forth and follows a drag
+(function f(ms){if(!freeze){if(!drag)user*=.985;draw((location.search.indexOf("still")>0?0:Math.sin(ms/1000*2*Math.PI/10)*.38)+user,ms/1000)}requestAnimationFrame(f)})(0);
+}cardReadyOk()};
+if(look.hero)heroMesh().then(startGL,()=>startGL(null));else startGL(null);
+
+// ---- PNG export (portal "Download"): the same layers as the CSS, drawn on a 2D canvas, text taken from the page itself
+// stars: the dots of #k::after, read from the stylesheet so the CSS stays the single source
+const STARS=(()=>{const m=/#k::after\{[^}]*\}/.exec(document.querySelector("style").textContent);if(!m)return[];
+  return[...m[0].matchAll(/circle at ([\d.]+)% ([\d.]+)%,(rgba\([^)]*\)) 0,rgba\([^)]*\) ([\d.]+)vmin,transparent ([\d.]+)vmin/g)].map(a=>({x:+a[1]/100,y:+a[2]/100,col:a[3],r:+a[4]/100,r2:+a[5]/100}))})();
+const drawCard=(x,S)=>{
+  const k=$("k"),kr=k.getBoundingClientRect(),sc=S/kr.width;
+  const au=look.au,ax=(parseFloat(k.style.getPropertyValue("--ax"))||50)/100,A=a=>"rgba("+au+","+a+")";
+  const ell=(cx,cy,rx,ry,st,y0=0,h=1)=>{x.save();x.beginPath();x.rect(0,y0*S,S,h*S);x.clip();x.translate(cx*S,(y0+cy*h)*S);x.scale(rx*S,ry*h*S);
+    const g=x.createRadialGradient(0,0,0,0,0,1);for(const[o,col]of st)g.addColorStop(o,col);x.fillStyle=g;x.fillRect(-cx/rx-1,-cy/ry-1,1/rx+2,1/(ry*h)+2/h);x.restore()};
+  const lin=(y0,h,st)=>{const g=x.createLinearGradient(0,y0*S,0,(y0+h)*S);for(const[o,col]of st)g.addColorStop(o,col);x.fillStyle=g;x.fillRect(0,y0*S,S,h*S)};
+  ell(.5,.22,.70,.72,[[0,"#1b3367"],[.42,"#0e1f45"],[.70,"#081127"],[1,"#040812"]]);
+  {const h=DY/100;lin(0,1,[[0,"rgba(0,0,0,0)"],[.475+h,"rgba(0,0,0,0)"],[.512+h,A(FL[2])],[.545+h,"rgba(0,0,0,0)"],[1,"rgba(0,0,0,0)"]]);}
+  const d=DY/100;ell(ax,.38+d,.40,.34,[[0,A(.22)],[.70,A(0)]]);ell(ax,.524+d,.52,.11,[[0,A(FL[1])],[.75,A(0)]]);ell(ax,.516+d,.26,.045,[[0,A(FL[0])],[.72,A(0)]]);
+  for(const s of STARS){const g=x.createRadialGradient(s.x*S,s.y*S,0,s.x*S,s.y*S,s.r2*S);g.addColorStop(0,s.col);g.addColorStop(s.r/s.r2,s.col);g.addColorStop(1,"rgba(0,0,0,0)");x.fillStyle=g;x.fillRect((s.x-s.r2)*S,(s.y-s.r2)*S,2*s.r2*S,2*s.r2*S)}
+  lin(.514+d,.486-d,[[0,"rgba(8,16,36,0)"],[1,"rgba(3,6,14,.78)"]]);ell(.5,0,.70,.60,[[0,"rgba(40,70,140,.30)"],[.70,"rgba(40,70,140,0)"]],.514+d,.486-d);
+  x.save();x.shadowColor=A(.22);x.shadowBlur=2.6*S/100;x.drawImage(cv,0,0,S,S);x.restore();
+  for(const el of k.querySelectorAll(".lg,.bd,.pf,.nm,.wd,.pt,.sr,.ed")){
+    const r=el.getBoundingClientRect();if(!r.width||getComputedStyle(el).display==="none")continue;const cs=getComputedStyle(el),fs=parseFloat(cs.fontSize)*sc;
+    x.font=cs.fontWeight+" "+fs+"px P,Helvetica Neue,Arial,sans-serif";x.letterSpacing=(parseFloat(cs.letterSpacing)||0)*sc+"px";x.textBaseline="middle";
+    const L=(r.left-kr.left)*sc,T=(r.top-kr.top)*sc,H=r.height*sc;let fill=cs.color;
+    if(el.classList.contains("hero")){const g=x.createLinearGradient(0,T,0,T+H),k2=$("k").classList;
+      const st=k2.contains("gold")?[[0,"#fff6dc"],[.5,"#ecd296"],[1,"#b8893a"]]:k2.contains("foil")?[[0,"#9fd8f5"],[.45,"#ffffff"],[1,"#6fa8e8"]]:[[0,"#ffffff"],[.55,"#dfe8f7"],[1,"#a9bad6"]];
+      for(const[o,col]of st)g.addColorStop(o,col);fill=g}
+    const mid=(getComputedStyle(el.parentElement).textAlign==="center"||cs.textAlign==="center")&&cs.display!=="inline";x.textAlign=mid?"center":"left";
+    x.fillStyle=fill;x.globalAlpha=+cs.opacity;x.fillText(el.textContent.replace(/\u00a0/g," "),mid?L+r.width*sc/2:L,T+H/2);x.globalAlpha=1}};
+// ---- one frame of the 4 s loop at time t (scripts/capture-material-media.mjs): the same picture cardMp4 encodes
+window.cardFrame=async(t,S=720)=>{await window.cardReady;await document.fonts.ready;window.cardFreeze(1);const c=document.createElement("canvas");c.width=c.height=S;
+  window.cardDraw(Math.sin(2*Math.PI*t/4)*.38,t,S,S);drawCard(c.getContext("2d"),S);return c.toDataURL("image/png")};
+window.cardPng=async(S=1080)=>{await window.cardReady;await document.fonts.ready;const c=document.createElement("canvas");c.width=c.height=S;drawCard(c.getContext("2d"),S);return c.toDataURL("image/png")};
+// ---- MP4 export (portal "Download video"): a 4 s seamless loop, 120 frames at fixed times, 30 fps, S x S pixels.
+// The browser's own H.264 encoder (WebCodecs) encodes, the self-hosted Mediabunny muxer writes the .mp4, nothing leaves
+// the device. The sway runs once back and forth in exactly 4 s, so the last frame flows into the first. No creation
+// time or other metadata is written. Returns null where the browser cannot encode H.264 (callers fall back to PNG).
+window.cardMp4=async(S=720,progress=()=>{})=>{await window.cardReady;
+  if(!window.cardDraw||!("VideoEncoder" in window)||!("VideoFrame" in window))return null;
+  let cfg=null;
+  for(const codec of["avc1.4D401F","avc1.42E01F"]){ // Main 3.1, then Baseline 3.1: what X, iOS and Android all play
+    const c={codec,width:S,height:S,bitrate:5e6,framerate:30,avc:{format:"avc"}};
+    try{if((await VideoEncoder.isConfigSupported(c)).supported){cfg=c;break}}catch(e){}}
+  if(!cfg)return null;
+  await document.fonts.ready;
+  const mb=await import(window.MP4MUX_URL||"/avoq/card/vendor/mp4mux.min.mjs");
+  const out=new mb.Output({format:new mb.Mp4OutputFormat({fastStart:"in-memory"}),target:new mb.BufferTarget()});
+  out.setMetadataTags({creationTime:null});
+  const src=new mb.EncodedVideoPacketSource("avc");out.addVideoTrack(src,{frameRate:30});await out.start();
+  let chain=Promise.resolve(),err=null;
+  const enc=new VideoEncoder({output:(chunk,meta)=>{chain=chain.then(()=>src.add(mb.EncodedPacket.fromEncodedChunk(chunk),meta))},error:e=>{err=e}});
+  enc.configure(cfg);
+  const c=document.createElement("canvas");c.width=c.height=S;const x=c.getContext("2d");
+  window.cardFreeze(1);
+  try{
+    const N=120,FPS=30,US=1e6/FPS;
+    for(let i=0;i<N;i++){
+      const t=i/FPS;window.cardDraw(Math.sin(2*Math.PI*t/4)*.38,t,S,S);x.clearRect(0,0,S,S);drawCard(x,S);
+      const f=new VideoFrame(c,{timestamp:Math.round(i*US),duration:Math.round(US)});enc.encode(f,{keyFrame:i%60===0});f.close();
+      while(enc.encodeQueueSize>4)await new Promise(r=>setTimeout(r,4));
+      if(err)throw err;progress((i+1)/N)}
+    await enc.flush();await chain;if(err)throw err;enc.close();await out.finalize();
+    return new Blob([out.target.buffer],{type:"video/mp4"});
+  }finally{window.cardFreeze(0)}};
+
+</script></body></html>

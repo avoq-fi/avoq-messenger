@@ -1,0 +1,26 @@
+[Unit]
+Description=Avoq ID (OIDC provider, number portal, markets)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=avoq-id
+Group=avoq-id
+WorkingDirectory=/srv/avoq/avoq-id
+EnvironmentFile=/etc/avoq/avoq-id.env
+ExecStart=/usr/bin/node --import tsx src/index.ts
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/avoq-id
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=false
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

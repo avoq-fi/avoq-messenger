@@ -1,0 +1,4 @@
+data/
+.env.local
+node_modules/
+.test-data/

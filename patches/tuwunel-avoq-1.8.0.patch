@@ -1,0 +1,557 @@
+diff --git a/src/api/client/profile.rs b/src/api/client/profile.rs
+index 94bbeb1..35c6fc9 100644
+--- a/src/api/client/profile.rs
++++ b/src/api/client/profile.rs
+@@ -65,10 +65,22 @@ pub(crate) async fn set_displayname_route(
+ ) -> Result<set_display_name::v3::Response> {
+ 	let sender_user = body.sender_user();
+ 
+-	if *sender_user != body.user_id && body.appservice_info.is_none() {
++	// Avoq: with lock_displayname, a server admin (the identity provider's ops account) may set another user's display
++	// name, so a new +696 owner, a sold number or a changed display choice shows at once instead of at the next login.
++	if *sender_user != body.user_id
++		&& body.appservice_info.is_none()
++		&& !(services.config.lock_displayname && services.admin.user_is_admin(sender_user).await)
++	{
+ 		return Err!(Request(Forbidden("You cannot update the profile of another user")));
+ 	}
+ 
++	if services.config.lock_displayname
++		&& body.appservice_info.is_none()
++		&& !services.admin.user_is_admin(sender_user).await
++	{
++		return Err!(Request(Forbidden("Display names are managed by the identity provider on this server")));
++	}
++
+ 	if let Some(displayname) = body.displayname.as_deref() {
+ 		enforce_profile_size(
+ 			&services,
+@@ -106,16 +118,19 @@ pub(crate) async fn set_displayname_route(
+ 		)
+ 		.await;
+ 
+-	// Presence update
+-	services
+-		.presence
+-		.maybe_ping_presence(
+-			&body.user_id,
+-			body.sender_device.as_deref(),
+-			Some(client),
+-			&PresenceState::Online,
+-		)
+-		.await?;
++	// Presence update (Avoq: only when users set their own name; an admin setting another user's name has no device of
++	// that user, and the lookup would fail the request after the name was already changed)
++	if *sender_user == body.user_id {
++		services
++			.presence
++			.maybe_ping_presence(
++				&body.user_id,
++				body.sender_device.as_deref(),
++				Some(client),
++				&PresenceState::Online,
++			)
++			.await?;
++	}
+ 
+ 	Ok(set_display_name::v3::Response {})
+ }
+diff --git a/src/api/client/room/create.rs b/src/api/client/room/create.rs
+index 08fe954..5411969 100644
+--- a/src/api/client/room/create.rs
++++ b/src/api/client/room/create.rs
+@@ -958,6 +958,41 @@ async fn can_create_room_check(
+ 		return Err!(Request(Forbidden("Room creation has been disabled.",)));
+ 	}
+ 
++	// Avoq: per-user daily cap against room-creation floods (abuse protection in the public beta)
++	let cap = services.config.max_room_creations_per_day;
++	if cap > 0
++		&& body.appservice_info.is_none()
++		&& !services
++			.admin
++			.user_is_admin(body.sender_user())
++			.await
++	{
++		let sender = body.sender_user();
++		let day_ago = tuwunel_core::utils::time::now_millis().saturating_sub(86_400_000);
++		let rooms: Vec<OwnedRoomId> = services
++			.state_cache
++			.rooms_joined(sender)
++			.map(ToOwned::to_owned)
++			.collect()
++			.await;
++		let mut created_today: usize = 0;
++		for room_id in &rooms {
++			if let Ok(create) = services
++				.state_accessor
++				.room_state_get(room_id, &StateEventType::RoomCreate, "")
++				.await
++				&& create.sender == *sender
++				&& u64::from(create.origin_server_ts) >= day_ago
++			{
++				created_today = created_today.saturating_add(1);
++			}
++		}
++
++		if created_today >= cap as usize {
++			return Err!(Request(Forbidden("You created too many rooms today; try again tomorrow.")));
++		}
++	}
++
+ 	Ok(())
+ }
+ 
+diff --git a/src/api/client/session/sso.rs b/src/api/client/session/sso.rs
+index 5d57d3a..6e113e8 100644
+--- a/src/api/client/session/sso.rs
++++ b/src/api/client/session/sso.rs
+@@ -371,6 +371,8 @@ pub(crate) async fn sso_callback_route(
+ 		}
+ 
+ 		register_user(&services, &provider, &session, &userinfo, &user_id).await?;
++	} else if services.server.config.sso_sync_displayname {
++		sync_displayname(&services, &userinfo, &user_id).await;
+ 	}
+ 
+ 	services.oauth.sessions.put(&session).await;
+@@ -857,3 +859,37 @@ fn parse_user_id(server_name: &ServerName, username: &str) -> Result<OwnedUserId
+ 		},
+ 	}
+ }
++
++/// Keeps the Matrix display name equal to the provider's `name` claim on every
++/// login (enabled by `sso_sync_displayname`). Used when the provider's name is
++/// authoritative, for example a phone-style number assigned after registration.
++#[tracing::instrument(name = "sync_displayname", level = "debug", skip_all)]
++async fn sync_displayname(services: &Services, userinfo: &UserInfo, user_id: &UserId) {
++	let Some(name) = userinfo.name.as_deref() else {
++		return;
++	};
++
++	let current = services.users.displayname(user_id).await.ok();
++	if current.as_deref() == Some(name) {
++		return;
++	}
++
++	let rooms: Vec<OwnedRoomId> = services
++		.state_cache
++		.rooms_joined(user_id)
++		.map(ToOwned::to_owned)
++		.collect()
++		.await;
++
++	let propagation = propagation_default(
++		services
++			.server
++			.config
++			.preserve_room_profile_overrides,
++	);
++
++	services
++		.users
++		.update_displayname(user_id, Some(name), &rooms, propagation)
++		.await;
++}
+diff --git a/src/api/client/user_directory.rs b/src/api/client/user_directory.rs
+index 656918d..edca2fe 100644
+--- a/src/api/client/user_directory.rs
++++ b/src/api/client/user_directory.rs
+@@ -83,6 +83,17 @@ async fn should_show_user(
+ 		.map(str::to_lowercase)
+ 		.is_some_and(|display_name| display_name.contains(search_term));
+ 
++	// Phone-style search: when the term is only digits (with optional '+', spaces or dashes),
++	// compare digit sequences so "69639605176" finds the display name "+696 3960 5176".
++	let digits_of = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
++	let term_digits = digits_of(search_term);
++	let phone_matches = !term_digits.is_empty()
++		&& search_term
++			.chars()
++			.all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-'))
++		&& target_display_name.is_some_and(|display_name| digits_of(display_name).contains(&term_digits));
++	let display_name_matches = display_name_matches || phone_matches;
++
+ 	if !user_id_matches && !display_name_matches {
+ 		return false;
+ 	}
+diff --git a/src/api/oidc/registration.rs b/src/api/oidc/registration.rs
+index 49697c9..fee8adb 100644
+--- a/src/api/oidc/registration.rs
++++ b/src/api/oidc/registration.rs
+@@ -155,7 +155,11 @@ fn validate_client_metadata(body: &DcrRequest, require_client_uri: bool) -> Resu
+ 
+ fn parse_https(uri: &str) -> Option<Url> {
+ 	let url = Url::parse(uri).ok()?;
+-	let clean = url.scheme() == "https"
++	// Plain http is accepted only for loopback hosts, so local development clients
++	// (client_uri = http://localhost:PORT) can register; anything routable needs TLS.
++	let loopback_http = url.scheme() == "http"
++		&& matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
++	let clean = (url.scheme() == "https" || loopback_http)
+ 		&& url.host().is_some()
+ 		&& url.username().is_empty()
+ 		&& url.password().is_none();
+diff --git a/src/core/config/check.rs b/src/core/config/check.rs
+index 207032b..e4229c1 100644
+--- a/src/core/config/check.rs
++++ b/src/core/config/check.rs
+@@ -334,7 +334,8 @@ fn check_turn_and_media_misc(config: &Config) -> Result {
+ 		);
+ 	}
+ 
+-	if config.max_request_size < 10_000_000 {
++	// Avoq: a closed (non-federating) server may cap uploads far lower than federation needs.
++	if config.max_request_size < 10_000_000 && config.allow_federation {
+ 		return Err!(Config(
+ 			"max_request_size",
+ 			"Max request size is less than 10MB. Please increase it as this is too low for \
+diff --git a/src/core/config/mod.rs b/src/core/config/mod.rs
+index a7db533..53479a5 100644
+--- a/src/core/config/mod.rs
++++ b/src/core/config/mod.rs
+@@ -1082,6 +1082,15 @@ pub struct Config {
+ 	#[serde(default = "true_fn")]
+ 	pub allow_room_creation: bool,
+ 
++	/// Maximum number of rooms an ordinary user may create per 24 hours
++	/// (0 = unlimited). Appservices and admins are exempt. Counted from the
++	/// rooms the user is still joined to whose creation event is theirs.
++	///
++	/// reloadable: yes
++	/// default: 0
++	#[serde(default)]
++	pub max_room_creations_per_day: u32,
++
+ 	/// Set to false to disable users from joining or creating room versions
+ 	/// that aren't officially supported by tuwunel. Unstable room versions may
+ 	/// have flawed specifications or our implementation may be non-conforming.
+@@ -2758,6 +2767,25 @@ pub struct Config {
+ 	#[serde(default = "true_fn")]
+ 	pub admin_room_notices: bool,
+ 
++	/// When true, every SSO login copies the identity provider's `name` claim
++	/// into the user's Matrix display name if it changed. Useful when the
++	/// provider is authoritative for names (for example an operator-assigned
++	/// number). Registration already sets the name; this keeps it in sync.
++	///
++	/// default: false
++	#[serde(default)]
++	pub sso_sync_displayname: bool,
++
++	/// When true, users cannot change their own display name through the
++	/// client API; only the identity provider (via `sso_sync_displayname`),
++	/// appservices and server admins set it. Prevents impersonation when the
++	/// display name carries an operator-assigned identity.
++	///
++	/// reloadable: yes
++	/// default: false
++	#[serde(default)]
++	pub lock_displayname: bool,
++
+ 	/// Save original events before applying redaction to them.
+ 	///
+ 	/// They can be retrieved with `admin debug get-retained-pdu` or MSC2815.
+@@ -2776,6 +2804,30 @@ pub struct Config {
+ 	#[serde(default = "default_redaction_retention_seconds")]
+ 	pub redaction_retention_seconds: u64,
+ 
++	/// Message retention period in seconds (0 = keep forever).
++	///
++	/// When set, timeline events older than this are removed from the
++	/// database by the retention worker: message bodies, encrypted payloads,
++	/// reactions, edits, their search tokens. State events (membership, power
++	/// levels, room settings, encryption) are never removed, so rooms keep
++	/// working and new members still join normally. Clients keep what they
++	/// already received; a device that stays offline longer than this period
++	/// misses those events, and a device added later sees at most this much
++	/// history. Media is not covered: schedule `media delete-range` for that.
++	///
++	/// reloadable: yes
++	/// default: 0
++	#[serde(default)]
++	pub message_retention_seconds: u64,
++
++	/// How often the retention worker runs, in seconds (redaction retention
++	/// and message retention).
++	///
++	/// reloadable: yes
++	/// default: 3600
++	#[serde(default = "default_retention_interval_seconds")]
++	pub retention_interval_seconds: u64,
++
+ 	/// Allows users with `redact` power level to request unredacted events with
+ 	/// MSC2815.
+ 	///
+@@ -4680,6 +4732,8 @@ fn default_sso_grant_session_duration() -> Option<u64> { Some(300) }
+ 
+ fn default_redaction_retention_seconds() -> u64 { 5_184_000 }
+ 
++fn default_retention_interval_seconds() -> u64 { 3600 }
++
+ fn default_media_storage_providers() -> BTreeSet<String> { ["media".to_owned()].into() }
+ 
+ fn default_multipart_threshold() -> ByteSize { ByteSize::mib(100) }
+diff --git a/src/service/media/mod.rs b/src/service/media/mod.rs
+index e5c64b2..ce8faa9 100644
+--- a/src/service/media/mod.rs
++++ b/src/service/media/mod.rs
+@@ -551,8 +551,10 @@ pub async fn delete_range(
+ 			}
+ 		}
+ 
++		// Avoq: nothing to delete is a normal outcome for a scheduled purge, not an error
++		// (an error here would stop the rest of an `admin_signal_execute` list).
+ 		if remote_mxcs.is_empty() {
+-			return Err!(Database("Did not found any eligible MXCs to delete."));
++			return Ok(0);
+ 		}
+ 
+ 		debug_info!("Deleting media now in the past {time:?}");
+diff --git a/src/service/rooms/retention/mod.rs b/src/service/rooms/retention/mod.rs
+index 728fe08..a1bac49 100644
+--- a/src/service/rooms/retention/mod.rs
++++ b/src/service/rooms/retention/mod.rs
+@@ -2,11 +2,17 @@
+ 
+ use async_trait::async_trait;
+ use futures::{Stream, TryStreamExt};
+-use ruma::{CanonicalJsonObject, EventId};
++use futures::StreamExt;
++use ruma::{CanonicalJsonObject, EventId, MilliSecondsSinceUnixEpoch, RoomId, UInt};
++use serde::Deserialize;
+ use tuwunel_core::{
+-	Result, debug_info, expected, implement,
+-	matrix::pdu::PduEvent,
+-	utils::{TryReadyExt, time::now},
++	Result, debug, debug_info, expected, implement, info,
++	matrix::{
++		Event,
++		pdu::{PduEvent, RawPduId},
++	},
++	utils::{ReadyExt, TryReadyExt, result::LogErr, time::now},
++	warn,
+ };
+ use tuwunel_database::{Deserialized, Json, Map};
+ 
+@@ -54,8 +60,22 @@ async fn worker(self: Arc<Self>) -> Result {
+ 				debug_info!(?count, "Finished cleaning up retained events");
+ 			}
+ 
++			let message_retention = self.services.config.message_retention_seconds;
++			if message_retention != 0 {
++				self.purge_old_messages(message_retention)
++					.await
++					.log_err()
++					.ok();
++			}
++
++			let interval = self
++				.services
++				.config
++				.retention_interval_seconds
++				.max(10);
++
+ 			tokio::select! {
+-				() = tokio::time::sleep(Duration::from_hours(1)) => {},
++				() = tokio::time::sleep(Duration::from_secs(interval)) => {},
+ 				() = self.services.server.until_shutdown() => return Ok(())
+ 			};
+ 		}
+@@ -115,3 +135,99 @@ pub fn retained_pdus_raw(&self) -> impl Stream<Item = Result<&[u8]>> + Send {
+ 		.raw_stream()
+ 		.map_ok(|x| x.1)
+ }
++
++#[derive(Deserialize)]
++struct ExtractBody {
++	body: Option<String>,
++}
++
++/// Message retention: removes timeline events older than `retention_seconds`
++/// from every room. State events are kept so room state resolution, joins and
++/// permissions are unaffected; only messages (plain or encrypted), reactions,
++/// edits and similar timeline events disappear from the server.
++#[implement(Service)]
++pub async fn purge_old_messages(&self, retention_seconds: u64) -> Result {
++	let cutoff_ms = now()
++		.as_millis()
++		.saturating_sub(u128::from(retention_seconds).saturating_mul(1000));
++	let cutoff = MilliSecondsSinceUnixEpoch(UInt::try_from(cutoff_ms).unwrap_or(UInt::MAX));
++
++	info!(?retention_seconds, "Message retention: purging events older than the cutoff");
++	let mut removed: usize = 0;
++	let mut rooms: usize = 0;
++	let room_ids: Vec<_> = self
++		.services
++		.metadata
++		.iter_ids()
++		.map(ToOwned::to_owned)
++		.collect()
++		.await;
++
++	for room_id in &room_ids {
++		rooms = rooms.saturating_add(1);
++		match self.purge_room_before(room_id, cutoff).await {
++			| Ok(n) => removed = removed.saturating_add(n),
++			| Err(e) => warn!(?room_id, "Message retention: room skipped: {e}"),
++		}
++
++		if !self.services.server.is_running() {
++			break;
++		}
++	}
++
++	info!(removed, rooms, "Message retention: finished");
++	Ok(())
++}
++
++#[implement(Service)]
++async fn purge_room_before(
++	&self,
++	room_id: &RoomId,
++	cutoff: MilliSecondsSinceUnixEpoch,
++) -> Result<usize> {
++	use ruma::api::Direction;
++
++	// Oldest first; the timestamp index stops at the cutoff.
++	let candidates: Vec<_> = self
++		.services
++		.timeline
++		.pdu_ids_near_ts(room_id, MilliSecondsSinceUnixEpoch(UInt::from(0u32)), Direction::Forward)
++		.ready_take_while(|item| item.as_ref().map(|(ts, _)| *ts < cutoff).unwrap_or(false))
++		.filter_map(|item| async move { item.ok() })
++		.collect()
++		.await;
++
++	let mut removed: usize = 0;
++	for (_, pdu_id) in candidates {
++		let raw_id: RawPduId = pdu_id.into();
++		let Ok(pdu) = self
++			.services
++			.timeline
++			.get_pdu_from_id(&raw_id)
++			.await
++		else {
++			// index entry without a PDU (already gone): drop the index entry
++			continue;
++		};
++
++		// State events define the room: never removed.
++		if pdu.state_key().is_some() {
++			continue;
++		}
++
++		if let Ok(ExtractBody { body: Some(body) }) = pdu.get_content::<ExtractBody>() {
++			self.services
++				.search
++				.deindex_pdu(pdu_id.shortroomid, &raw_id, &body);
++		}
++
++		self.services.timeline.delete_pdu(&raw_id, &pdu);
++		removed = removed.saturating_add(1);
++	}
++
++	if removed > 0 {
++		debug!(?room_id, removed, "Message retention: events removed");
++	}
++
++	Ok(removed)
++}
+diff --git a/src/service/rooms/timeline/pdus.rs b/src/service/rooms/timeline/pdus.rs
+index 74b3e75..9b4f6f4 100644
+--- a/src/service/rooms/timeline/pdus.rs
++++ b/src/service/rooms/timeline/pdus.rs
+@@ -62,6 +62,21 @@ pub async fn delete_pdus(&self, room_id: &RoomId) -> Result {
+ 		.await
+ }
+ 
++/// Removes one timeline event from the database (message retention). The
++/// event's short ids and any state referencing it stay; only the PDU body and
++/// its timeline/timestamp indexes go.
++#[implement(super::Service)]
++pub fn delete_pdu(&self, pdu_id: &RawPduId, pdu: &PduEvent) {
++	let ts: u64 = pdu.origin_server_ts.into();
++
++	self.db.pduid_pdu.remove(pdu_id);
++	self.db.eventid_pduid.remove(&pdu.event_id);
++	self.db.eventid_outlierpdu.remove(&pdu.event_id);
++	self.db
++		.roomid_tscount_pducount
++		.del((&pdu.room_id, ts, bias_count(pdu_id.count())));
++}
++
+ #[implement(super::Service)]
+ pub fn pdus_near_ts(
+ 	&self,
+diff --git a/tuwunel-example.toml b/tuwunel-example.toml
+index a3a2379..aa881bf 100644
+--- a/tuwunel-example.toml
++++ b/tuwunel-example.toml
+@@ -906,6 +906,14 @@
+ #
+ #allow_room_creation = true
+ 
++# Maximum number of rooms an ordinary user may create per 24 hours
++# (0 = unlimited). Appservices and admins are exempt. Counted from the
++# rooms the user is still joined to whose creation event is theirs.
++#
++# reloadable: yes
++#
++#max_room_creations_per_day = 0
++
+ # Set to false to disable users from joining or creating room versions
+ # that aren't officially supported by tuwunel. Unstable room versions may
+ # have flawed specifications or our implementation may be non-conforming.
+@@ -2436,6 +2444,22 @@
+ #
+ #admin_room_notices = true
+ 
++# When true, every SSO login copies the identity provider's `name` claim
++# into the user's Matrix display name if it changed. Useful when the
++# provider is authoritative for names (for example an operator-assigned
++# number). Registration already sets the name; this keeps it in sync.
++#
++#sso_sync_displayname = false
++
++# When true, users cannot change their own display name through the
++# client API; only the identity provider (via `sso_sync_displayname`),
++# appservices and server admins set it. Prevents impersonation when the
++# display name carries an operator-assigned identity.
++#
++# reloadable: yes
++#
++#lock_displayname = false
++
+ # Save original events before applying redaction to them.
+ #
+ # They can be retrieved with `admin debug get-retained-pdu` or MSC2815.
+@@ -2452,6 +2476,28 @@
+ #
+ #redaction_retention_seconds = 5184000
+ 
++# Message retention period in seconds (0 = keep forever).
++#
++# When set, timeline events older than this are removed from the
++# database by the retention worker: message bodies, encrypted payloads,
++# reactions, edits, their search tokens. State events (membership, power
++# levels, room settings, encryption) are never removed, so rooms keep
++# working and new members still join normally. Clients keep what they
++# already received; a device that stays offline longer than this period
++# misses those events, and a device added later sees at most this much
++# history. Media is not covered: schedule `media delete-range` for that.
++#
++# reloadable: yes
++#
++#message_retention_seconds = 0
++
++# How often the retention worker runs, in seconds (redaction retention
++# and message retention).
++#
++# reloadable: yes
++#
++#retention_interval_seconds = 3600
++
+ # Allows users with `redact` power level to request unredacted events with
+ # MSC2815.
+ #

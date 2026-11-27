@@ -1,0 +1,8 @@
+[Unit]
+Description=Avoq: delete media older than 72 hours from Tuwunel (sends SIGUSR2; Tuwunel runs admin_signal_execute)
+After=tuwunel.service
+Requires=tuwunel.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl kill --signal=SIGUSR2 tuwunel.service

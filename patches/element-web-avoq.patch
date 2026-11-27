@@ -1,0 +1,530 @@
+diff --git a/apps/web/res/css/_components.pcss b/apps/web/res/css/_components.pcss
+index eaf1643..9016c73 100644
+--- a/apps/web/res/css/_components.pcss
++++ b/apps/web/res/css/_components.pcss
+@@ -176,6 +176,7 @@
+ @import "./views/dialogs/security/_RestoreKeyBackupDialog.pcss";
+ @import "./views/directory/_NetworkDropdown.pcss";
+ @import "./views/elements/_AccessibleButton.pcss";
++@import "./views/elements/_AvoqTooltip.pcss";
+ @import "./views/elements/_CopyableText.pcss";
+ @import "./views/elements/_DesktopCapturerSourcePicker.pcss";
+ @import "./views/elements/_DialPadBackspaceButton.pcss";
+@@ -246,6 +247,7 @@
+ @import "./views/rooms/_AppsDrawer.pcss";
+ @import "./views/rooms/_Autocomplete.pcss";
+ @import "./views/rooms/_AuxPanel.pcss";
++@import "./views/rooms/_AvoqNewOwnerBanner.pcss";
+ @import "./views/rooms/_BasicMessageComposer.pcss";
+ @import "./views/rooms/_CallGuestLinkButton.pcss";
+ @import "./views/rooms/_E2EIcon.pcss";
+diff --git a/apps/web/res/css/views/elements/_AvoqTooltip.pcss b/apps/web/res/css/views/elements/_AvoqTooltip.pcss
+new file mode 100644
+index 0000000..b9eff76
+--- /dev/null
++++ b/apps/web/res/css/views/elements/_AvoqTooltip.pcss
+@@ -0,0 +1,22 @@
++/*
++ * Avoq: compound tooltips are light and semi-transparent in dark themes, and their caption is drawn in
++ * --cpd-color-text-secondary, which the Avoq themes set to ice blue: ice blue on near-white was unreadable and the
++ * button under the tooltip showed through. Tooltips are opaque midnight navy in every Avoq theme instead.
++ * Compound's CSS-module class names carry a hash, so they are matched by prefix.
++ */
++[class*="_tooltip_"][role="tooltip"],
++div[class*="_tooltip_"]:has(> svg[class*="_arrow_"]) {
++    background: #0b1528;
++    color: #ffffff;
++    border: 1px solid #2a3a5e;
++    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
++    z-index: 4000;
++}
++
++div[class*="_tooltip_"] [class*="_caption_"] {
++    color: #b9c7e6;
++}
++
++div[class*="_tooltip_"] > svg[class*="_arrow_"] {
++    fill: #0b1528;
++}
+diff --git a/apps/web/res/css/views/rooms/_AvoqNewOwnerBanner.pcss b/apps/web/res/css/views/rooms/_AvoqNewOwnerBanner.pcss
+new file mode 100644
+index 0000000..96ee6db
+--- /dev/null
++++ b/apps/web/res/css/views/rooms/_AvoqNewOwnerBanner.pcss
+@@ -0,0 +1,13 @@
++/* Avoq: new-owner warning in a direct chat (AvoqNewOwnerBanner.tsx). */
++.mx_AvoqNewOwnerBanner {
++    margin: var(--cpd-space-2x) var(--cpd-space-4x);
++    padding: var(--cpd-space-3x) var(--cpd-space-4x);
++    border-radius: 12px;
++    border: 1px solid var(--cpd-color-border-critical-subtle);
++    background: var(--cpd-color-bg-critical-subtle);
++    color: var(--cpd-color-text-primary);
++    font: var(--cpd-font-body-sm-regular);
++}
++.mx_AvoqNewOwnerBanner strong {
++    color: var(--cpd-color-text-critical-primary);
++}
+diff --git a/apps/web/src/components/structures/RoomView.tsx b/apps/web/src/components/structures/RoomView.tsx
+index a56b2e2..c95413b 100644
+--- a/apps/web/src/components/structures/RoomView.tsx
++++ b/apps/web/src/components/structures/RoomView.tsx
+@@ -143,6 +143,7 @@ import { EncryptionEventViewModel } from "../../viewmodels/room/timeline/event-t
+ import { ModuleApi } from "../../modules/Api.ts";
+ import { RoomUploadContextProvider } from "../../viewmodels/room/RoomUploadViewModel.tsx";
+ import { EventPresentationContextProvider } from "../../utils/EventPresentationContextProvider";
++import AvoqNewOwnerBanner from "../views/rooms/AvoqNewOwnerBanner";
+ 
+ const DEBUG = false;
+ const PREVENT_MULTIPLE_JITSI_WITHIN = 30_000;
+@@ -2680,6 +2681,7 @@ export class RoomView extends React.Component<IRoomProps, IRoomState> {
+                         <Measured sensor={this.roomViewBody} onMeasurement={this.onMeasurement} />
+                         {auxPanel}
+                         {pinnedMessageBanner}
++                        <AvoqNewOwnerBanner room={this.state.room} />
+                         <main className={timelineClasses} data-testid="timeline">
+                             <FileDropTarget parent={this.roomView.current} />
+                             {topUnreadMessagesBar}
+diff --git a/apps/web/src/components/views/dialogs/InviteDialog.tsx b/apps/web/src/components/views/dialogs/InviteDialog.tsx
+index 35a635b..f5acfec 100644
+--- a/apps/web/src/components/views/dialogs/InviteDialog.tsx
++++ b/apps/web/src/components/views/dialogs/InviteDialog.tsx
+@@ -18,6 +18,7 @@ import { DialPadIcon, UserProfileSolidIcon } from "@vector-im/compound-design-to
+ 
+ import { _t, _td } from "../../../languageHandler";
+ import { MatrixClientPeg } from "../../../MatrixClientPeg";
++import { avoqSearchTerm } from "../../../utils/avoqVanity";
+ import { makeRoomPermalink, makeUserPermalink } from "../../../utils/permalinks/Permalinks";
+ import DMRoomMap from "../../../utils/DMRoomMap";
+ import { getDefaultIdentityServerUrl, setToDefaultIdentityServer } from "../../../utils/IdentityServerUtils";
+@@ -523,7 +524,7 @@ export default class InviteDialog extends React.PureComponent<Props, IInviteDial
+     private updateSuggestions = debounce(
+         async (term: string): Promise<void> => {
+             MatrixClientPeg.safeGet()
+-                .searchUserDirectory({ term })
++                .searchUserDirectory({ term: avoqSearchTerm(term) })
+                 .then(async (r): Promise<void> => {
+                     if (term !== this.state.filterText) {
+                         // Discard the results - we were probably too slow on the server-side to make
+@@ -848,8 +849,13 @@ export default class InviteDialog extends React.PureComponent<Props, IInviteDial
+         // Do some simple filtering on the input before going much further. If we get no results, say so.
+         if (this.state.filterText) {
+             const filterBy = this.state.filterText.toLowerCase();
++            // Avoq: "+696 INFINITY" also matches the name "+696 4634 6489" (keypad letters)
++            const filterByNumber = avoqSearchTerm(this.state.filterText).toLowerCase();
+             sourceMembers = sourceMembers.filter(
+-                (m) => m.user.name.toLowerCase().includes(filterBy) || m.userId.toLowerCase().includes(filterBy),
++                (m) =>
++                    m.user.name.toLowerCase().includes(filterBy) ||
++                    m.userId.toLowerCase().includes(filterBy) ||
++                    m.user.name.toLowerCase().includes(filterByNumber),
+             );
+ 
+             if (sourceMembers.length === 0 && !hasAdditionalMembers) {
+diff --git a/apps/web/src/components/views/elements/AppTile.tsx b/apps/web/src/components/views/elements/AppTile.tsx
+index 400585f..15ebcfe 100644
+--- a/apps/web/src/components/views/elements/AppTile.tsx
++++ b/apps/web/src/components/views/elements/AppTile.tsx
+@@ -48,6 +48,7 @@ import { type IApp, isAppWidget } from "../../../stores/WidgetStore";
+ import { OwnProfileStore } from "../../../stores/OwnProfileStore";
+ import { UPDATE_EVENT } from "../../../stores/AsyncStore";
+ import WidgetUtils from "../../../utils/WidgetUtils";
++import SdkConfig from "../../../SdkConfig";
+ import { type ActionPayload } from "../../../dispatcher/payloads";
+ import { Action } from "../../../dispatcher/actions";
+ import { ElementWidgetCapabilities } from "../../../stores/widgets/ElementWidgetCapabilities";
+@@ -131,6 +132,32 @@ interface IState {
+     requiresClient: boolean;
+ }
+ 
++/**
++ * Avoq: true when the widget URL is one of our own pages listed in config.json `avoq_trusted_widget_urls`: same origin
++ * and the listed path or a sub-path of it. Parsed, not prefix-matched, so "https://696.avoq.fi.evil.example" or a
++ * userinfo trick never passes.
++ */
++function avoqTrustedWidgetUrl(raw: string | undefined): boolean {
++    if (!raw) return false;
++    let u: URL;
++    try {
++        u = new URL(raw);
++    } catch {
++        return false;
++    }
++    const local = u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1"); // dev stack only
++    if ((u.protocol !== "https:" && !local) || u.username || u.password) return false;
++    return (SdkConfig.get("avoq_trusted_widget_urls") ?? []).some((entry) => {
++        try {
++            const t = new URL(entry);
++            const base = t.pathname.replace(/\/$/, "");
++            return u.origin === t.origin && (u.pathname === base || u.pathname.startsWith(base + "/") || u.pathname === base + "/");
++        } catch {
++            return false;
++        }
++    });
++}
++
+ export default class AppTile extends React.Component<IProps, IState> {
+     public static contextType = SDKContext;
+     declare public context: React.ContextType<typeof SDKContext>;
+@@ -203,6 +230,9 @@ export default class AppTile extends React.Component<IProps, IState> {
+         if (this.usingLocalWidget()) return true;
+         if (!props.room) return true; // user widgets always have permissions
+ 
++        // Avoq: our own read-only pages (the Markets prices widget) are not third-party content. They load without the
++        // "may use cookies / shares data" card when the URL starts with a prefix the deployment lists in config.json.
++        if (isAppWidget(props.app) && avoqTrustedWidgetUrl(props.app.url)) return true;
+         const currentlyAllowedWidgets = SettingsStore.getValue("allowedWidgets", props.room.roomId);
+         const allowed =
+             isAppWidget(props.app) &&
+diff --git a/apps/web/src/components/views/rooms/AvoqNewOwnerBanner.tsx b/apps/web/src/components/views/rooms/AvoqNewOwnerBanner.tsx
+new file mode 100644
+index 0000000..f89c9ba
+--- /dev/null
++++ b/apps/web/src/components/views/rooms/AvoqNewOwnerBanner.tsx
+@@ -0,0 +1,65 @@
++/*
++Avoq: warning in a direct chat when the other person's +696 number changed hands within the last 30 days and you
++talked with its previous owner. Avoq ID answers (POST /api/peer-warning, with your own access token); nothing is
++shown for everyone else. Licensed like the surrounding code (AGPL-3.0).
++*/
++
++import React, { type JSX, useEffect, useState } from "react";
++import { type Room } from "matrix-js-sdk/src/matrix";
++
++import { MatrixClientPeg } from "../../../MatrixClientPeg";
++import SdkConfig from "../../../SdkConfig";
++
++interface Warning {
++    number: string;
++    since: string;
++}
++
++function otherMember(room: Room, me: string): string | null {
++    const members = room.getJoinedMembers().map((m) => m.userId);
++    const invited = room.getMembersWithMembership("invite").map((m) => m.userId);
++    const all = [...new Set([...members, ...invited])].filter((u) => u !== me);
++    return all.length === 1 ? all[0] : null;
++}
++
++export default function AvoqNewOwnerBanner({ room }: { room: Room }): JSX.Element | null {
++    const [warning, setWarning] = useState<Warning | null>(null);
++    useEffect(() => {
++        setWarning(null);
++        const client = MatrixClientPeg.get();
++        const base = SdkConfig.get("avoq_id_url");
++        const token = client?.getAccessToken();
++        const peer = client ? otherMember(room, client.getSafeUserId()) : null;
++        if (!base || !token || !peer || !/^@u_[0-9a-f]{16}:/.test(peer)) return;
++        let alive = true;
++        fetch(`${base}/api/peer-warning`, {
++            method: "POST",
++            headers: { "authorization": `Bearer ${token}`, "content-type": "application/json" },
++            body: JSON.stringify({ peer }),
++        })
++            .then((r) => (r.ok ? r.json() : null))
++            .then((j) => {
++                if (alive && j?.warn) setWarning({ number: j.number, since: j.since });
++            })
++            .catch(() => {});
++        return () => {
++            alive = false;
++        };
++    }, [room]);
++    if (!warning) return null;
++    const date = new Date(`${warning.since}T00:00:00Z`).toLocaleDateString(undefined, {
++        day: "numeric",
++        month: "short",
++        year: "numeric",
++        timeZone: "UTC",
++    });
++    return (
++        <div className="mx_AvoqNewOwnerBanner" role="alert">
++            <strong>
++                This number has a new owner since {date}.
++            </strong>{" "}
++            {warning.number} now belongs to someone else, not the person you talked with before. Do not send money or
++            codes because of an old conversation.
++        </div>
++    );
++}
+diff --git a/apps/web/src/components/views/settings/ThemeChoicePanel.tsx b/apps/web/src/components/views/settings/ThemeChoicePanel.tsx
+index 429f6be..c68f5ef 100644
+--- a/apps/web/src/components/views/settings/ThemeChoicePanel.tsx
++++ b/apps/web/src/components/views/settings/ThemeChoicePanel.tsx
+@@ -14,6 +14,7 @@ import { _t } from "../../../languageHandler";
+ import { SettingsSubsection } from "./shared/SettingsSubsection";
+ import ThemeWatcher from "../../../settings/watchers/ThemeWatcher";
+ import SettingsStore from "../../../settings/SettingsStore";
++import SdkConfig from "../../../SdkConfig";
+ import { SettingLevel } from "../../../settings/SettingLevel";
+ import dis from "../../../dispatcher/dispatcher";
+ import { type RecheckThemePayload } from "../../../dispatcher/payloads/RecheckThemePayload";
+@@ -36,6 +37,7 @@ export function ThemeChoicePanel(): JSX.Element {
+ 
+     return (
+         <SettingsSubsection heading={_t("common|theme")} legacy={false} data-testid="themePanel">
++            <AccentPicker theme={themeState.theme} />
+             {themeWatcher.isSystemThemeSupported() && (
+                 <SystemTheme systemThemeActivated={themeState.systemThemeActivated} />
+             )}
+@@ -44,6 +46,56 @@ export function ThemeChoicePanel(): JSX.Element {
+     );
+ }
+ 
++/**
++ * Avoq: accent colour picker. Each accent is a pair of custom themes (dark + light) declared in
++ * config `accent_palettes`; picking one keeps the current light/dark choice and system matching.
++ */
++function AccentPicker({ theme }: { theme: string }): JSX.Element | null {
++    const palettes = SdkConfig.get("accent_palettes") ?? [];
++    const accent = useSettingValue("avoq_accent");
++    if (palettes.length < 2) return null;
++    const current = palettes.find((p) => p.id === accent) ?? palettes[0];
++    return (
++        <div className="mx_ThemeChoicePanel_accent" style={{ marginBottom: "16px" }}>
++            <div style={{ fontWeight: 600, fontSize: "14px" }}>Accent colour</div>
++            <div style={{ display: "flex", gap: "12px", marginTop: "8px" }}>
++                {palettes.map((palette) => {
++                    const selected = palette.id === current.id;
++                    return (
++                        <button
++                            key={palette.id}
++                            type="button"
++                            title={palette.name}
++                            aria-label={palette.name}
++                            aria-pressed={selected}
++                            onClick={async () => {
++                                await SettingsStore.setValue("avoq_accent", null, SettingLevel.DEVICE, palette.id);
++                                // Keep the same darkness when a theme is chosen explicitly
++                                const wasDark = theme === current.dark || theme.includes("dark");
++                                const newTheme = wasDark ? palette.dark : palette.light;
++                                if (theme === current.dark || theme === current.light) {
++                                    await SettingsStore.setValue("theme", null, SettingLevel.DEVICE, newTheme);
++                                }
++                                dis.dispatch<RecheckThemePayload>({ action: Action.RecheckTheme });
++                            }}
++                            style={{
++                                width: "32px",
++                                height: "32px",
++                                borderRadius: "50%",
++                                background: palette.color,
++                                border: selected ? "3px solid var(--cpd-color-text-primary)" : "3px solid transparent",
++                                boxShadow: "0 0 0 1px var(--cpd-color-border-interactive-secondary)",
++                                cursor: "pointer",
++                                padding: 0,
++                            }}
++                        />
++                    );
++                })}
++            </div>
++        </div>
++    );
++}
++
+ /**
+  * Component to toggle the system theme
+  */
+@@ -151,6 +203,7 @@ function ThemeSelectors({ theme, disabled }: ThemeSelectorProps): JSX.Element {
+  */
+ function useThemes(): Array<ITheme & { isDark: boolean }> {
+     const customThemes = useSettingValue("custom_themes");
++    const accentForThemes = useSettingValue("avoq_accent");
+     return useMemo(() => {
+         // Put the custom theme into a map
+         // To easily find the theme by name when going through the themes list
+@@ -160,7 +213,12 @@ function useThemes(): Array<ITheme & { isDark: boolean }> {
+             new Map<string, CustomThemeType>(),
+         );
+ 
+-        const themes = getOrderedThemes();
++        const palettes = SdkConfig.get("accent_palettes") ?? [];
++        const accentId = SettingsStore.getValue("avoq_accent");
++        const palette = palettes.find((p) => p.id === accentId) ?? palettes[0];
++        const themes = getOrderedThemes().filter(
++            (t) => !palette || t.id === palette.dark || t.id === palette.light,
++        );
+         // Separate the built-in themes from the custom themes
+         // To insert the high contrast theme between them
+         const builtInThemes = themes.filter((theme) => !customThemeMap.has(theme.name));
+@@ -177,7 +235,7 @@ function useThemes(): Array<ITheme & { isDark: boolean }> {
+             const isDark = (customTheme ? customTheme.is_dark : theme.id.includes("dark")) || false;
+             return { ...theme, isDark };
+         });
+-    }, [customThemes]);
++    }, [customThemes, accentForThemes]);
+ }
+ 
+ /**
+diff --git a/apps/web/src/hooks/useUserDirectory.ts b/apps/web/src/hooks/useUserDirectory.ts
+index 6324e06..69ecbc6 100644
+--- a/apps/web/src/hooks/useUserDirectory.ts
++++ b/apps/web/src/hooks/useUserDirectory.ts
+@@ -9,6 +9,7 @@ Please see LICENSE files in the repository root for full details.
+ import { useCallback, useState } from "react";
+ 
+ import { MatrixClientPeg } from "../MatrixClientPeg";
++import { avoqSearchTerm } from "../utils/avoqVanity";
+ import { DirectoryMember } from "../utils/direct-messages";
+ import { useLatestResult } from "./useLatestResult";
+ 
+@@ -31,7 +32,7 @@ export const useUserDirectory = (): {
+ 
+     const search = useCallback(
+         async ({ limit = 20, query: term }: IUserDirectoryOpts): Promise<boolean> => {
+-            const opts = { limit, term };
++            const opts = { limit, term: avoqSearchTerm(term) };
+             updateQuery(opts);
+ 
+             if (!term?.length) {
+diff --git a/apps/web/src/settings/Settings.tsx b/apps/web/src/settings/Settings.tsx
+index 876c00b..d08d72a 100644
+--- a/apps/web/src/settings/Settings.tsx
++++ b/apps/web/src/settings/Settings.tsx
+@@ -285,6 +285,7 @@ export interface Settings {
+     "theme": IBaseSetting<string>;
+     "custom_themes": IBaseSetting<CustomTheme[]>;
+     "use_system_theme": IBaseSetting<boolean>;
++    "avoq_accent": IBaseSetting<string>;
+     "useBundledEmojiFont": IBaseSetting<boolean>;
+     "useSystemFont": IBaseSetting<boolean>;
+     "systemFont": IBaseSetting<string>;
+@@ -986,6 +987,11 @@ export const SETTINGS: Settings = {
+         default: true,
+         displayName: _td("settings|appearance|match_system_theme"),
+     },
++    // Avoq: id of the accent palette from config `accent_palettes`; themes follow it.
++    "avoq_accent": {
++        supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS_WITH_CONFIG,
++        default: "",
++    },
+     "useBundledEmojiFont": {
+         supportedLevels: LEVELS_DEVICE_ONLY_SETTINGS,
+         default: true,
+diff --git a/apps/web/src/settings/watchers/ThemeWatcher.ts b/apps/web/src/settings/watchers/ThemeWatcher.ts
+index 9876dcf..042d0dd 100644
+--- a/apps/web/src/settings/watchers/ThemeWatcher.ts
++++ b/apps/web/src/settings/watchers/ThemeWatcher.ts
+@@ -16,6 +16,7 @@ import { Action } from "../../dispatcher/actions";
+ import { findHighContrastTheme, getCustomTheme } from "../../theme";
+ import { type ActionPayload } from "../../dispatcher/payloads";
+ import { SettingLevel } from "../SettingLevel";
++import SdkConfig from "../../SdkConfig";
+ 
+ export enum ThemeWatcherEvent {
+     Change = "change",
+@@ -28,6 +29,7 @@ interface ThemeWatcherEventHandlerMap {
+ export default class ThemeWatcher extends TypedEventEmitter<ThemeWatcherEvent, ThemeWatcherEventHandlerMap> {
+     private themeWatchRef?: string;
+     private systemThemeWatchRef?: string;
++    private accentWatchRef?: string;
+     private dispatcherRef?: string;
+ 
+     private preferDark: MediaQueryList;
+@@ -50,6 +52,7 @@ export default class ThemeWatcher extends TypedEventEmitter<ThemeWatcherEvent, T
+     public start(): void {
+         this.themeWatchRef = SettingsStore.watchSetting("theme", null, this.onChange);
+         this.systemThemeWatchRef = SettingsStore.watchSetting("use_system_theme", null, this.onChange);
++        this.accentWatchRef = SettingsStore.watchSetting("avoq_accent", null, this.onChange);
+         this.preferDark.addEventListener("change", this.onChange);
+         this.preferLight.addEventListener("change", this.onChange);
+         this.preferHighContrast.addEventListener("change", this.onChange);
+@@ -61,6 +64,7 @@ export default class ThemeWatcher extends TypedEventEmitter<ThemeWatcherEvent, T
+         this.preferLight.removeEventListener("change", this.onChange);
+         this.preferHighContrast.removeEventListener("change", this.onChange);
+         SettingsStore.unwatchSetting(this.systemThemeWatchRef);
++        SettingsStore.unwatchSetting(this.accentWatchRef);
+         SettingsStore.unwatchSetting(this.themeWatchRef);
+         dis.unregister(this.dispatcherRef);
+     }
+@@ -138,10 +142,21 @@ export default class ThemeWatcher extends TypedEventEmitter<ThemeWatcherEvent, T
+ 
+     private themeBasedOnSystem(): string | undefined {
+         let newTheme: string | undefined;
++        // Avoq: when the deployment names its own light/dark themes, "match system" switches between those.
++        const config = SdkConfig.get();
++        let darkTheme = config.system_theme_dark ?? "dark";
++        let lightTheme = config.system_theme_light ?? "light";
++        const palettes = config.accent_palettes ?? [];
++        const accentId = SettingsStore.getValue("avoq_accent");
++        const palette = palettes.find((p) => p.id === accentId) ?? palettes[0];
++        if (palette) {
++            darkTheme = palette.dark;
++            lightTheme = palette.light;
++        }
+         if (this.preferDark.matches) {
+-            newTheme = "dark";
++            newTheme = darkTheme;
+         } else if (this.preferLight.matches) {
+-            newTheme = "light";
++            newTheme = lightTheme;
+         }
+         if (newTheme && this.preferHighContrast.matches) {
+             const hcTheme = findHighContrastTheme(newTheme);
+diff --git a/apps/web/src/utils/avoqVanity.ts b/apps/web/src/utils/avoqVanity.ts
+new file mode 100644
+index 0000000..b2a21cb
+--- /dev/null
++++ b/apps/web/src/utils/avoqVanity.ts
+@@ -0,0 +1,23 @@
++/*
++ * Avoq: T9 / E.161 vanity words for +696 numbers.
++ * "+696 INFINITY" typed into a people search becomes "+696 4634 6489" before it reaches the user directory.
++ */
++
++const KEYPAD: Record<string, string> = {
++    A: "2", B: "2", C: "2", D: "3", E: "3", F: "3", G: "4", H: "4", I: "4", J: "5", K: "5", L: "5",
++    M: "6", N: "6", O: "6", P: "7", Q: "7", R: "7", S: "7", T: "8", U: "8", V: "8", W: "9", X: "9", Y: "9", Z: "9",
++};
++
++/**
++ * Translates letters after a +696 prefix into keypad digits. Terms without the prefix are returned unchanged, so
++ * ordinary name searches are unaffected.
++ */
++export function avoqSearchTerm(term: string): string {
++    const m = /^\s*(\+|00)?696[\s.-]*([A-Za-z0-9\s.-]{1,14})$/.exec(term);
++    if (!m) return term;
++    const rest = m[2].replace(/[\s.-]/g, "").toUpperCase();
++    if (!/[A-Z]/.test(rest)) return term;
++    let digits = "";
++    for (const ch of rest) digits += KEYPAD[ch] ?? ch;
++    return `+696 ${digits.slice(0, 4)}${digits.length > 4 ? " " + digits.slice(4) : ""}`;
++}
+diff --git a/apps/web/src/vector/index.html b/apps/web/src/vector/index.html
+index 15dfcc7..ec44241 100644
+--- a/apps/web/src/vector/index.html
++++ b/apps/web/src/vector/index.html
+@@ -13,7 +13,7 @@
+     <link rel="icon" type="image/png" sizes="144x144" href="<%= require('../../res/vector-icons/144.png') %>">
+     <link rel="icon" type="image/png" sizes="512x512" href="<%= require('../../res/vector-icons/512.png') %>">
+     <meta name="viewport" content="width=device-width, initial-scale=1">
+-    <meta name="apple-mobile-web-app-title" content="Element">
++    <meta name="apple-mobile-web-app-title" content="Avoq">
+     <meta name="application-name" content="Element">
+     <meta name="theme-color" content="#ffffff">
+     <meta property="og:image" content="<%= og_image_url %>" />
+diff --git a/packages/shared-types/lib/config.json.d.ts b/packages/shared-types/lib/config.json.d.ts
+index 40a3a51..6fd93e3 100644
+--- a/packages/shared-types/lib/config.json.d.ts
++++ b/packages/shared-types/lib/config.json.d.ts
+@@ -84,6 +84,11 @@ export interface WebConfigJson {
+     mobile_guide_app_variant?: "element" | "element-classic" | "element-pro";
+ 
+     default_theme?: "light" | "dark" | string; // custom themes are strings
++    /** Avoq: theme ids used when matching the system theme, e.g. "custom-Avoq Dark" / "custom-Avoq Light". */
++    system_theme_dark?: string;
++    system_theme_light?: string;
++    /** Avoq: selectable accent palettes; each names the dark and light custom theme ids of that accent. */
++    accent_palettes?: { id: string; name: string; color: string; dark: string; light: string }[];
+     default_country_code?: string; // ISO 3166 alpha2 country code
+     default_federate?: boolean;
+     default_device_display_name?: string; // for device naming on login+registration
+@@ -156,6 +161,9 @@ export interface WebConfigJson {
+ 
+     terms_and_conditions_links?: { url: string; text: string }[];
+     help_url?: string;
++    avoq_id_url?: string; // Avoq ID (new-owner warning)
++    /** Avoq: widget URL prefixes of our own read-only pages, loaded without the "may use cookies" card. */
++    avoq_trusted_widget_urls?: string[];
+     help_encryption_url?: string;
+     help_key_storage_url?: string;
+ 

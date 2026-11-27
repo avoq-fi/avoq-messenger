@@ -1,0 +1,17 @@
+# ntfy server for Avoq push (UnifiedPush distributor backend + Matrix push gateway). Place at /etc/ntfy/server.yml
+base-url: "https://<push.domain>"
+listen-http: "127.0.0.1:2586"          # behind Caddy
+behind-proxy: true
+cache-file: "/var/cache/ntfy/cache.db"
+cache-duration: "12h"
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"       # topics are private by default; UnifiedPush topics are created with write-only tokens
+enable-signup: false
+enable-login: true
+visitor-subscription-limit: 60
+visitor-request-limit-burst: 120
+visitor-request-limit-replenish: "5s"
+visitor-message-daily-limit: 15000
+attachment-cache-dir: ""              # no attachments through push
+enable-metrics: false
+log-level: "info"

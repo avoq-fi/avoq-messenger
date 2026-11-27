@@ -1,0 +1,824 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 4380324e..65980d44 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -204,13 +204,18 @@ android {
+         }
+     }
+ 
++    // Avoq assets begin
++    androidResources {
++        ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!*.map", "!<dir>element-call")
++    }
++    // Avoq assets end
+     packaging {
+         resources.pickFirsts += setOf(
+             "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+         )
+ 
+         jniLibs {
+-            useLegacyPackaging = project.findProperty("useLegacyPackaging")?.toString()?.toBoolean()
++            useLegacyPackaging = project.findProperty("useLegacyPackaging")?.toString()?.toBoolean() ?: true // Avoq: compressed native libs
+         }
+     }
+ }
+diff --git a/appconfig/build.gradle.kts b/appconfig/build.gradle.kts
+index e3554993..80f23a21 100644
+--- a/appconfig/build.gradle.kts
++++ b/appconfig/build.gradle.kts
+@@ -33,7 +33,7 @@ android {
+             value = if (isEnterpriseBuild) {
+                 BuildTimeConfig.BUG_REPORT_URL ?: ""
+             } else {
+-                "https://rageshakes.element.io/api/submit"
++                "" // Avoq: no bug reports to Element
+             },
+         )
+         buildConfigFieldStr(
+diff --git a/appconfig/src/main/kotlin/io/element/android/appconfig/ApplicationConfig.kt b/appconfig/src/main/kotlin/io/element/android/appconfig/ApplicationConfig.kt
+index e1ae6896..2b8b1dbd 100644
+--- a/appconfig/src/main/kotlin/io/element/android/appconfig/ApplicationConfig.kt
++++ b/appconfig/src/main/kotlin/io/element/android/appconfig/ApplicationConfig.kt
+@@ -17,19 +17,19 @@ object ApplicationConfig {
+      * - "Element X dbg" for debug builds;
+      * - "Element X nightly" for nightly builds.
+      */
+-    const val APPLICATION_NAME: String = ""
++    const val APPLICATION_NAME: String = "Avoq Beta"
+ 
+     /**
+      * Used in the strings to reference the Element client.
+      * Cannot be empty.
+      * For Element, the value is "Element".
+      */
+-    const val PRODUCTION_APPLICATION_NAME: String = "Element"
++    const val PRODUCTION_APPLICATION_NAME: String = "Avoq"
+ 
+     /**
+      * Used in the strings to reference the Element Desktop client, for instance Element Web.
+      * Cannot be empty.
+      * For Element, the value is "Element". We use the same name for desktop and mobile for now.
+      */
+-    const val DESKTOP_APPLICATION_NAME: String = "Element"
++    const val DESKTOP_APPLICATION_NAME: String = "Avoq"
+ }
+diff --git a/appicon/element/src/debug/res/drawable/ic_launcher_background.xml b/appicon/element/src/debug/res/drawable/ic_launcher_background.xml
+deleted file mode 100644
+index d4144790..00000000
+--- a/appicon/element/src/debug/res/drawable/ic_launcher_background.xml
++++ /dev/null
+@@ -1,10 +0,0 @@
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="108dp"
+-    android:height="108dp"
+-    android:viewportWidth="108"
+-    android:viewportHeight="108">
+-    <path
+-        android:fillColor="#F7F07E"
+-        android:fillType="evenOdd"
+-        android:pathData="m0,0h108v108h-108z" />
+-</vector>
+diff --git a/appicon/element/src/main/kotlin/io/element/android/appicon/element/IconPreview.kt b/appicon/element/src/main/kotlin/io/element/android/appicon/element/IconPreview.kt
+index bffcdaec..368ee653 100644
+--- a/appicon/element/src/main/kotlin/io/element/android/appicon/element/IconPreview.kt
++++ b/appicon/element/src/main/kotlin/io/element/android/appicon/element/IconPreview.kt
+@@ -30,7 +30,7 @@ internal fun IconPreview() {
+             contentDescription = null,
+         )
+         Image(
+-            painter = painterResource(id = R.mipmap.ic_launcher_foreground),
++            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+             contentDescription = null,
+         )
+     }
+@@ -46,7 +46,7 @@ internal fun RoundIconPreview() {
+             contentDescription = null,
+         )
+         Image(
+-            painter = painterResource(id = R.mipmap.ic_launcher_foreground),
++            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+             contentDescription = null,
+         )
+     }
+@@ -60,7 +60,7 @@ internal fun MonochromeIconPreview() {
+             .background(Color(0xFF2F3133)),
+     ) {
+         Image(
+-            painter = painterResource(id = R.mipmap.ic_launcher_monochrome),
++            painter = painterResource(id = R.drawable.ic_launcher_monochrome),
+             colorFilter = ColorFilter.tint(Color(0xFFC3E0F6)),
+             contentDescription = null
+         )
+diff --git a/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher.xml b/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+index 9de193ba..80faec84 100644
+--- a/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
++++ b/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+@@ -1,12 +1,6 @@
+-<?xml version="1.0" encoding="utf-8"?><!--
+-  ~ Copyright (c) 2025 Element Creations Ltd.
+-  ~ Copyright 2023 New Vector Ltd.
+-  ~
+-  ~ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+-  ~ Please see LICENSE files in the repository root for full details.
+-  -->
++<?xml version="1.0" encoding="utf-8"?>
+ <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+     <background android:drawable="@drawable/ic_launcher_background"/>
+-    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+-    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
++    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
++    <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
+ </adaptive-icon>
+diff --git a/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml b/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+index 9de193ba..80faec84 100644
+--- a/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
++++ b/appicon/element/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+@@ -1,12 +1,6 @@
+-<?xml version="1.0" encoding="utf-8"?><!--
+-  ~ Copyright (c) 2025 Element Creations Ltd.
+-  ~ Copyright 2023 New Vector Ltd.
+-  ~
+-  ~ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+-  ~ Please see LICENSE files in the repository root for full details.
+-  -->
++<?xml version="1.0" encoding="utf-8"?>
+ <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+     <background android:drawable="@drawable/ic_launcher_background"/>
+-    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+-    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
++    <foreground android:drawable="@drawable/ic_launcher_foreground"/>
++    <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
+ </adaptive-icon>
+diff --git a/appicon/element/src/nightly/res/drawable/ic_launcher_background.xml b/appicon/element/src/nightly/res/drawable/ic_launcher_background.xml
+deleted file mode 100644
+index dc27f37a..00000000
+--- a/appicon/element/src/nightly/res/drawable/ic_launcher_background.xml
++++ /dev/null
+@@ -1,10 +0,0 @@
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="108dp"
+-    android:height="108dp"
+-    android:viewportWidth="108"
+-    android:viewportHeight="108">
+-    <path
+-        android:fillColor="#07007E"
+-        android:fillType="evenOdd"
+-        android:pathData="m0,0h108v108h-108z" />
+-</vector>
+diff --git a/appnav/src/main/kotlin/io/element/android/appnav/loggedin/LoggedInView.kt b/appnav/src/main/kotlin/io/element/android/appnav/loggedin/LoggedInView.kt
+index 376c2d34..4caeb022 100644
+--- a/appnav/src/main/kotlin/io/element/android/appnav/loggedin/LoggedInView.kt
++++ b/appnav/src/main/kotlin/io/element/android/appnav/loggedin/LoggedInView.kt
+@@ -47,7 +47,7 @@ fun LoggedInView(
+         is AsyncData.Success -> Unit
+         is AsyncData.Failure -> {
+             state.pusherRegistrationState.errorOrNull()
+-                ?.takeIf { !state.ignoreRegistrationError }
++                ?.takeIf { !state.ignoreRegistrationError && it !is io.element.android.libraries.push.api.PusherRegistrationFailure.NoDistributorsAvailable } // Avoq beta: no push, no nagging
+                 ?.getReason()
+                 ?.let { reason ->
+                     ErrorDialogWithDoNotShowAgain(
+diff --git a/features/enterprise/impl-foss/build.gradle.kts b/features/enterprise/impl-foss/build.gradle.kts
+index e3ee0690..d71bda4e 100644
+--- a/features/enterprise/impl-foss/build.gradle.kts
++++ b/features/enterprise/impl-foss/build.gradle.kts
+@@ -22,6 +22,8 @@ setupDependencyInjection(generateNodeFactories = false)
+ dependencies {
+     implementation(projects.libraries.compound)
+     api(projects.features.enterprise.api)
++    implementation(projects.libraries.preferences.api)
++    implementation(libs.androidx.datastore.preferences)
+     implementation(projects.libraries.architecture)
+     implementation(projects.libraries.androidutils)
+     implementation(projects.libraries.matrix.api)
+diff --git a/features/enterprise/impl-foss/src/main/kotlin/io/element/android/features/enterprise/impl/DefaultEnterpriseService.kt b/features/enterprise/impl-foss/src/main/kotlin/io/element/android/features/enterprise/impl/DefaultEnterpriseService.kt
+index e4e2611b..1efd5938 100644
+--- a/features/enterprise/impl-foss/src/main/kotlin/io/element/android/features/enterprise/impl/DefaultEnterpriseService.kt
++++ b/features/enterprise/impl-foss/src/main/kotlin/io/element/android/features/enterprise/impl/DefaultEnterpriseService.kt
+@@ -12,12 +12,34 @@ import androidx.compose.ui.graphics.Color
+ import dev.zacsweers.metro.AppScope
+ import dev.zacsweers.metro.ContributesBinding
+ import io.element.android.compound.colors.SemanticColorsLightDark
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
++import io.element.android.compound.tokens.generated.compoundColorsDark
++import io.element.android.compound.tokens.generated.compoundColorsLight
+ import io.element.android.features.enterprise.api.BugReportUrl
+ import io.element.android.features.enterprise.api.EnterpriseService
+ import io.element.android.libraries.androidutils.json.JsonProvider
+ import io.element.android.libraries.core.coroutine.CoroutineDispatchers
+ import io.element.android.libraries.core.extensions.mapCatchingExceptions
+ import io.element.android.libraries.core.uri.ensureProtocol
++import io.element.android.libraries.preferences.api.store.PreferenceDataStoreFactory
++import androidx.datastore.preferences.core.edit
++import androidx.datastore.preferences.core.stringPreferencesKey
++import kotlinx.coroutines.flow.map
+ import io.element.android.libraries.matrix.api.ClientUrlContentFetcher
+ import io.element.android.libraries.matrix.api.TemporaryMatrixClientFactory
+ import io.element.android.libraries.matrix.api.accountprovider.AccountProvider
+@@ -34,12 +56,20 @@ class DefaultEnterpriseService(
+     private val temporaryMatrixClientFactory: TemporaryMatrixClientFactory,
+     private val jsonProvider: JsonProvider,
+     private val dispatchers: CoroutineDispatchers,
++    preferenceDataStoreFactory: PreferenceDataStoreFactory,
+ ) : EnterpriseService {
++    private val avoqStore = preferenceDataStoreFactory.create("avoq_appearance")
++    private val accentKey = stringPreferencesKey("accent")
++    private val accentFlow: Flow<AvoqAccent> = avoqStore.data.map { AvoqAccent.fromId(it[accentKey]) }
++
+     override suspend fun isEnterpriseUser(sessionId: SessionId) = false
+     override suspend fun tweakMasUrl(url: String, urlContentFetcher: ClientUrlContentFetcher) = url
+-    override fun accountProviderAllowList(): List<AccountProvider> = emptyList()
+-    override fun canConnectToAnyAccountProvider(): Boolean = true
+-    override suspend fun isAllowedToConnectToAccountProvider(accountProvider: AccountProvider) = true
++    override fun accountProviderAllowList(): List<AccountProvider> = listOf(
++        AccountProvider.Managed(serverName = "localhost", baseUrl = "http://localhost:8008", canUseServerName = false),
++    )
++    override fun canConnectToAnyAccountProvider(): Boolean = false
++    override suspend fun isAllowedToConnectToAccountProvider(accountProvider: AccountProvider) =
++        accountProviderAllowList().any { it.matches(accountProvider) }
+     override suspend fun isElementProEnforced(serverName: String): Boolean = withContext(dispatchers.io) {
+         val temporaryMatrixClient = temporaryMatrixClientFactory.create(serverName).getOrElse { return@withContext false }
+         temporaryMatrixClient.use { client ->
+@@ -57,14 +87,41 @@ class DefaultEnterpriseService(
+         }
+     }
+ 
+-    override suspend fun overrideBrandColor(sessionId: SessionId?, brandColor: String?) = Unit
++    override suspend fun overrideBrandColor(sessionId: SessionId?, brandColor: String?) {
++        avoqStore.edit { prefs ->
++            if (brandColor == null) prefs.remove(accentKey) else prefs[accentKey] = brandColor
++        }
++    }
+ 
+     override fun brandColorsFlow(sessionId: SessionId?): Flow<Color?> {
+-        return flowOf(null)
++        return accentFlow.map { it.dark }
+     }
+ 
+     override fun semanticColorsFlow(sessionId: SessionId?): Flow<SemanticColorsLightDark> {
+-        return flowOf(SemanticColorsLightDark.default)
++        return accentFlow.map { it.semanticColors() }
++    }
++
++    private companion object {
++        val AVOQ_ACCENT = Color(0xFF89CFF0)
++        val AVOQ_ACCENT_LIGHT = Color(0xFF2D5BB8)
++        val AVOQ_SEMANTIC_COLORS = SemanticColorsLightDark(
++            light = compoundColorsLight.copy(
++                bgAccentRest = AVOQ_ACCENT_LIGHT,
++                bgAccentHovered = Color(0xFF5B3DE0),
++                bgAccentPressed = Color(0xFF4C31C7),
++                iconAccentPrimary = AVOQ_ACCENT_LIGHT,
++                textActionAccent = AVOQ_ACCENT_LIGHT,
++                textLinkExternal = AVOQ_ACCENT_LIGHT,
++            ),
++            dark = compoundColorsDark.copy(
++                bgAccentRest = AVOQ_ACCENT,
++                bgAccentHovered = Color(0xFF8D71FF),
++                bgAccentPressed = Color(0xFF6A4BE6),
++                iconAccentPrimary = AVOQ_ACCENT,
++                textActionAccent = Color(0xFF9F8BFF),
++                textLinkExternal = Color(0xFF9F8BFF),
++            ),
++        )
+     }
+ 
+     override fun firebasePushGateway(): String? = null
+@@ -84,3 +141,101 @@ class DefaultEnterpriseService(
+ private data class MinimalEnterpriseConfig(
+     @SerialName("enforce_element_pro") val enforceElementPro: Boolean? = null,
+ )
++
++/** Official Avoq surfaces (brand kit): Midnight Navy canvas, navy cards and borders, blue-family sender colours. */
++private object AvoqBrand {
++    val darkCanvas = Color(0xFF070E1D)
++    val darkCard = Color(0xFF0A1224)
++    val darkBubble = Color(0xFF101A2C)
++    val darkLine = Color(0xFF1D2B4D)
++    val darkLineStrong = Color(0xFF2A3A5E)
++    val darkHi = Color(0xFF12254D)
++    val darkText = Color(0xFFFFFFFF)
++    val darkTextSecondary = Color(0xFFB9C7E6)
++    val darkTextTertiary = Color(0xFF8FA0C4)
++    val lightCanvas = Color(0xFFFFFFFF)
++    val lightCard = Color(0xFFF3F6FC)
++    val lightLine = Color(0xFFD9E2F2)
++    val lightText = Color(0xFF0B1630)
++    val lightTextSecondary = Color(0xFF4D5F85)
++    val lightTextTertiary = Color(0xFF8FA0C4)
++    val darkSenders = listOf(Color(0xFF89CFF0), Color(0xFFA8DCF5), Color(0xFF9FC7FF), Color(0xFFB9C7E6), Color(0xFF7CC4F2), Color(0xFFC4E4FA))
++    val darkAvatars = listOf(Color(0xFF12254D), Color(0xFF0F2A4A), Color(0xFF16305E), Color(0xFF1A2D57), Color(0xFF0D2340), Color(0xFF1C3566))
++    val lightSenders = listOf(Color(0xFF2D5BB8), Color(0xFF1D7FC1), Color(0xFF0047AB), Color(0xFF3B6FD1), Color(0xFF2A86C9), Color(0xFF1F5FA8))
++    val lightAvatars = listOf(Color(0xFFE1EFFF), Color(0xFFDDEBFA), Color(0xFFD6E4FF), Color(0xFFE6EEFB), Color(0xFFDCEEFC), Color(0xFFE0EAFB))
++}
++
++/** Avoq accent palettes. Ids are persisted; order is the order shown to the user. Ice Blue is the official default. */
++enum class AvoqAccent(val id: String, val light: Color, val dark: Color, val darkText: Color, val lightPressed: Color, val darkPressed: Color) {
++    Ice("ice", Color(0xFF2D5BB8), Color(0xFF89CFF0), Color(0xFF89CFF0), Color(0xFF0047AB), Color(0xFF6FB6E8)),
++    Purple("purple", Color(0xFF6D4CF5), Color(0xFF7C5CFF), Color(0xFF9F8BFF), Color(0xFF5B3DE0), Color(0xFF6A4BE6)),
++    Green("green", Color(0xFF1F9D6A), Color(0xFF36C38A), Color(0xFF6FE0B3), Color(0xFF178254), Color(0xFF2EA977)),
++    Gold("gold", Color(0xFFB7791F), Color(0xFFFFB84D), Color(0xFFFFD68F), Color(0xFF96621A), Color(0xFFE6A33F)),
++    Rose("rose", Color(0xFFC2417A), Color(0xFFFF6B9D), Color(0xFFFFA3C4), Color(0xFFA33566), Color(0xFFE65B8A)),
++    ;
++
++    fun semanticColors(): SemanticColorsLightDark = SemanticColorsLightDark(
++        light = compoundColorsLight.copy(
++            bgCanvasDefault = AvoqBrand.lightCanvas,
++            bgCanvasDefaultLevel1 = AvoqBrand.lightCard,
++            bgSubtlePrimary = AvoqBrand.lightLine,
++            bgSubtleSecondary = AvoqBrand.lightCard,
++            bgSubtleSecondaryLevel0 = AvoqBrand.lightCanvas,
++            borderInteractiveSecondary = AvoqBrand.lightLine,
++            borderDisabled = AvoqBrand.lightLine,
++            borderFocused = light,
++            textPrimary = AvoqBrand.lightText,
++            textSecondary = AvoqBrand.lightTextSecondary,
++            iconPrimary = AvoqBrand.lightText,
++            iconSecondary = AvoqBrand.lightTextSecondary,
++            bgAccentRest = light,
++            bgAccentHovered = lightPressed,
++            bgAccentPressed = lightPressed,
++            borderAccentPrimary = light,
++            iconAccentPrimary = light,
++            textActionAccent = light,
++            textLinkExternal = light,
++            gradientActionStop1 = light, gradientActionStop2 = light, gradientActionStop3 = lightPressed, gradientActionStop4 = lightPressed,
++            gradientSubtleStop1 = Color(0x3312254D), gradientSubtleStop2 = Color(0x2912254D), gradientSubtleStop3 = Color(0x1F12254D),
++            gradientSubtleStop4 = Color(0x1412254D), gradientSubtleStop5 = Color(0x0A12254D), gradientSubtleStop6 = Color(0x0012254D),
++            textDecorative1 = AvoqBrand.lightSenders[0], textDecorative2 = AvoqBrand.lightSenders[1], textDecorative3 = AvoqBrand.lightSenders[2],
++            textDecorative4 = AvoqBrand.lightSenders[3], textDecorative5 = AvoqBrand.lightSenders[4], textDecorative6 = AvoqBrand.lightSenders[5],
++            bgDecorative1 = AvoqBrand.lightAvatars[0], bgDecorative2 = AvoqBrand.lightAvatars[1], bgDecorative3 = AvoqBrand.lightAvatars[2],
++            bgDecorative4 = AvoqBrand.lightAvatars[3], bgDecorative5 = AvoqBrand.lightAvatars[4], bgDecorative6 = AvoqBrand.lightAvatars[5],
++        ),
++        dark = compoundColorsDark.copy(
++            bgCanvasDefault = AvoqBrand.darkCanvas,
++            bgCanvasDefaultLevel1 = AvoqBrand.darkCard,
++            bgSubtlePrimary = AvoqBrand.darkLine,
++            bgSubtleSecondary = AvoqBrand.darkBubble,
++            bgSubtleSecondaryLevel0 = AvoqBrand.darkCanvas,
++            bgSubtleTertiary = AvoqBrand.darkCard,
++            borderInteractiveSecondary = AvoqBrand.darkLine,
++            borderInteractivePrimary = AvoqBrand.darkLineStrong,
++            borderDisabled = AvoqBrand.darkLine,
++            borderFocused = dark,
++            textPrimary = AvoqBrand.darkText,
++            textSecondary = AvoqBrand.darkTextSecondary,
++            iconPrimary = AvoqBrand.darkText,
++            iconSecondary = AvoqBrand.darkTextSecondary,
++            bgAccentRest = dark,
++            bgAccentHovered = darkPressed,
++            bgAccentPressed = darkPressed,
++            borderAccentPrimary = dark,
++            iconAccentPrimary = dark,
++            textActionAccent = darkText,
++            textLinkExternal = darkText,
++            gradientActionStop1 = dark, gradientActionStop2 = dark, gradientActionStop3 = darkPressed, gradientActionStop4 = darkPressed,
++            gradientSubtleStop1 = Color(0xE612254D), gradientSubtleStop2 = Color(0xB312254D), gradientSubtleStop3 = Color(0x8012254D),
++            gradientSubtleStop4 = Color(0x4D12254D), gradientSubtleStop5 = Color(0x2612254D), gradientSubtleStop6 = Color(0x00070E1D),
++            textDecorative1 = AvoqBrand.darkSenders[0], textDecorative2 = AvoqBrand.darkSenders[1], textDecorative3 = AvoqBrand.darkSenders[2],
++            textDecorative4 = AvoqBrand.darkSenders[3], textDecorative5 = AvoqBrand.darkSenders[4], textDecorative6 = AvoqBrand.darkSenders[5],
++            bgDecorative1 = AvoqBrand.darkAvatars[0], bgDecorative2 = AvoqBrand.darkAvatars[1], bgDecorative3 = AvoqBrand.darkAvatars[2],
++            bgDecorative4 = AvoqBrand.darkAvatars[3], bgDecorative5 = AvoqBrand.darkAvatars[4], bgDecorative6 = AvoqBrand.darkAvatars[5],
++        ),
++    )
++
++    companion object {
++        fun fromId(id: String?): AvoqAccent = entries.firstOrNull { it.id == id } ?: Ice
++    }
++}
+diff --git a/features/messages/impl/build.gradle.kts b/features/messages/impl/build.gradle.kts
+index 2a5104a3..c2602947 100644
+--- a/features/messages/impl/build.gradle.kts
++++ b/features/messages/impl/build.gradle.kts
+@@ -38,6 +38,7 @@ dependencies {
+     implementation(projects.libraries.core)
+     implementation(projects.libraries.architecture)
+     implementation(projects.libraries.matrix.api)
++    implementation(projects.libraries.sessionStorage.api) // Avoq: new-owner warning
+     implementation(projects.libraries.matrixui)
+     implementation(projects.libraries.matrixmedia.api)
+     implementation(projects.libraries.designsystem)
+diff --git a/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/AvoqNewOwner.kt b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/AvoqNewOwner.kt
+new file mode 100644
+index 00000000..0c8ccde9
+--- /dev/null
++++ b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/AvoqNewOwner.kt
+@@ -0,0 +1,40 @@
++/*
++ * Avoq: asks Avoq ID whether this user should see "This number has a new owner" in the chat with [peer].
++ * Licensed like the surrounding code (AGPL-3.0).
++ */
++package io.element.android.features.messages.impl
++
++import io.element.android.libraries.sessionstorage.api.SessionStore
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.json.JSONObject
++import java.net.HttpURLConnection
++import java.net.URL
++import java.time.LocalDate
++import java.time.format.DateTimeFormatter
++import java.time.format.FormatStyle
++
++object AvoqNewOwner {
++    private const val ID_URL = "http://localhost:4100"
++
++    suspend fun check(store: SessionStore, sessionId: String, peer: String): String? = withContext(Dispatchers.IO) {
++        runCatching {
++            if (!Regex("^@u_[0-9a-f]{16}:").containsMatchIn(peer)) return@runCatching null
++            val token = store.getSession(sessionId)?.accessToken ?: return@runCatching null
++            val c = URL("$ID_URL/api/peer-warning").openConnection() as HttpURLConnection
++            c.requestMethod = "POST"
++            c.connectTimeout = 8000
++            c.readTimeout = 8000
++            c.doOutput = true
++            c.setRequestProperty("authorization", "Bearer $token")
++            c.setRequestProperty("content-type", "application/json")
++            c.outputStream.use { it.write(JSONObject().put("peer", peer).toString().toByteArray()) }
++            if (c.responseCode != 200) return@runCatching null
++            val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
++            if (!j.optBoolean("warn")) return@runCatching null
++            val date = LocalDate.parse(j.getString("since")).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)).trimEnd('.')
++            "This number has a new owner since $date. ${j.getString("number")} now belongs to someone else, " +
++                "not the person you talked with before. Do not send money or codes because of an old conversation."
++        }.getOrNull()
++    }
++}
+diff --git a/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesPresenter.kt b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesPresenter.kt
+index ab55f087..b067320e 100644
+--- a/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesPresenter.kt
++++ b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesPresenter.kt
+@@ -138,6 +138,7 @@ class MessagesPresenter(
+     private val markAsFullyRead: MarkAsFullyRead,
+     private val liveLocationShareManager: ActiveLiveLocationShareManager,
+     @SessionCoroutineScope private val sessionCoroutineScope: CoroutineScope,
++    private val avoqSessionStore: io.element.android.libraries.sessionstorage.api.SessionStore,
+ ) : Presenter<MessagesState> {
+     @AssistedFactory
+     interface Factory {
+@@ -174,7 +175,8 @@ class MessagesPresenter(
+         val reactionSummaryState = reactionSummaryPresenter.present()
+         val readReceiptBottomSheetState = readReceiptBottomSheetPresenter.present()
+         val pinnedMessagesBannerState = pinnedMessagesBannerPresenter.present()
+-        val roomCallState = roomCallStatePresenter.present()
++        val avoqRealCallState = roomCallStatePresenter.present() // Avoq beta: calls are off (opaque to R8)
++        val roomCallState: RoomCallState = if (System.getProperty("avoq.calls") == "on") avoqRealCallState else RoomCallState.Unavailable
+         val roomMemberModerationState = roomMemberModerationPresenter.present()
+         val threadsList by produceState(persistentListOf()) {
+             room.threadsListService.subscribeToItemUpdates()
+@@ -227,6 +229,12 @@ class MessagesPresenter(
+ 
+         val membersState by room.membersStateFlow.collectAsState()
+         val dmRoomMember by room.getDirectRoomMember(membersState)
++        // Avoq: new-owner warning for the other person of a direct chat
++        val avoqNewOwnerWarning = remember { mutableStateOf<String?>(null) }
++        val avoqPeer = dmRoomMember?.userId?.value
++        LaunchedEffect(avoqPeer) {
++            avoqNewOwnerWarning.value = avoqPeer?.let { AvoqNewOwner.check(avoqSessionStore, room.sessionId.value, it) }
++        }
+         val roomMemberIdentityStateChanges = identityChangeState.roomMemberIdentityStateChanges
+ 
+         // The top bar should show a "history" icon if:
+@@ -365,6 +373,7 @@ class MessagesPresenter(
+                 timelineState.timelineMode !is Timeline.Mode.Thread &&
+                 !timelineState.isSelectionModeActive,
+             redactEventAction = redactEventAction.value,
++            avoqNewOwnerWarning = avoqNewOwnerWarning.value,
+             eventSink = ::handleEvent,
+         )
+     }
+diff --git a/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesState.kt b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesState.kt
+index f4bd263d..821f8208 100644
+--- a/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesState.kt
++++ b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesState.kt
+@@ -65,6 +65,7 @@ data class MessagesState(
+     val threads: Threads,
+     val showLiveLocationShareBanner: Boolean,
+     val redactEventAction: AsyncAction<Unit>,
++    val avoqNewOwnerWarning: String? = null, // Avoq: new-owner warning text, null = nothing to show
+     val eventSink: (MessagesEvent) -> Unit
+ ) {
+     val isTombstoned = successorRoom != null
+diff --git a/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesView.kt b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesView.kt
+index e216d2da..05d554f0 100644
+--- a/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesView.kt
++++ b/features/messages/impl/src/main/kotlin/io/element/android/features/messages/impl/MessagesView.kt
+@@ -676,6 +676,18 @@ private fun MessagesViewContent(
+                             onViewAllClick = onViewAllPinnedMessagesClick,
+                         )
+                     }
++                    state.avoqNewOwnerWarning?.let { warning -> // Avoq: new-owner warning
++                        Text(
++                            text = warning,
++                            style = ElementTheme.typography.fontBodySmRegular,
++                            color = ElementTheme.colors.textCriticalPrimary,
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .padding(horizontal = 12.dp, vertical = 6.dp)
++                                .background(ElementTheme.colors.bgCriticalSubtle, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
++                                .padding(horizontal = 14.dp, vertical = 10.dp),
++                        )
++                    }
+                     if (state.showLiveLocationShareBanner) {
+                         LiveLocationSharingBanner(
+                             onClick = { state.eventSink(MessagesEvent.ShowLiveLocationShare) },
+diff --git a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/about/ElementLegal.kt b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/about/ElementLegal.kt
+index 0f3c25af..33f9c95b 100644
+--- a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/about/ElementLegal.kt
++++ b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/about/ElementLegal.kt
+@@ -25,6 +25,7 @@ sealed class ElementLegal(
+     data object Copyright : ElementLegal(CommonStrings.common_copyright, COPYRIGHT_URL)
+     data object AcceptableUsePolicy : ElementLegal(CommonStrings.common_acceptable_use_policy, USE_POLICY_URL)
+     data object PrivacyPolicy : ElementLegal(CommonStrings.common_privacy_policy, PRIVACY_URL)
++    data object SourceCode : ElementLegal(io.element.android.features.preferences.impl.R.string.avoq_source_code, COPYRIGHT_URL)
+ }
+ 
+ fun getAllLegals(): ImmutableList<ElementLegal> {
+@@ -32,5 +33,6 @@ fun getAllLegals(): ImmutableList<ElementLegal> {
+         ElementLegal.Copyright,
+         ElementLegal.AcceptableUsePolicy,
+         ElementLegal.PrivacyPolicy,
++        ElementLegal.SourceCode,
+     )
+ }
+diff --git a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/notifications/NotificationSettingsView.kt b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/notifications/NotificationSettingsView.kt
+index ea279dbe..a18b4ccc 100644
+--- a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/notifications/NotificationSettingsView.kt
++++ b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/notifications/NotificationSettingsView.kt
+@@ -136,6 +136,7 @@ private fun NotificationSettingsContentView(
+         appNotificationsEnabled = systemSettings.appNotificationsEnabled,
+         onNotificationsEnabledChange = onNotificationsEnabledChange,
+     )
++    ListItem(content = { Text(stringResource(id = R.string.avoq_beta_no_push)) }, enabled = false)
+     if (systemSettings.appNotificationsEnabled) {
+         if (!state.fullScreenIntentPermissionsState.permissionGranted) {
+             FullScreenPermissionNotGrantedItem(
+diff --git a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootEvent.kt b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootEvent.kt
+index 6498c246..eb513535 100644
+--- a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootEvent.kt
++++ b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootEvent.kt
+@@ -12,4 +12,5 @@ sealed interface PreferencesRootEvent {
+     data object OnVersionInfoClick : PreferencesRootEvent
+     data object ToggleOtherAccountsExpanded : PreferencesRootEvent
+     data class SetTheme(val theme: ThemeOption) : PreferencesRootEvent
++    data class SetAccent(val accent: AccentOption) : PreferencesRootEvent
+ }
+diff --git a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootPresenter.kt b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootPresenter.kt
+index efb13a50..49d89e8f 100644
+--- a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootPresenter.kt
++++ b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootPresenter.kt
+@@ -64,6 +64,7 @@ class PreferencesRootPresenter(
+     private val sessionStore: SessionStore,
+     private val matrixClientProvider: MatrixClientProvider,
+     private val appPreferencesStore: AppPreferencesStore,
++    private val enterpriseService: io.element.android.features.enterprise.api.EnterpriseService,
+     private val userStatusPresenter: Presenter<UserStatusState>,
+     private val preferencesAccountPresenter: Presenter<PreferencesAccountState>,
+     @SessionCoroutineScope
+@@ -109,6 +110,8 @@ class PreferencesRootPresenter(
+                 }
+         }.collectAsState(initial = persistentListOf())
+ 
++        val accentColor by remember { enterpriseService.brandColorsFlow(null) }.collectAsState(initial = null)
++        val accentOption = AccentOption.entries.firstOrNull { it.id == accentIdFor(accentColor) } ?: AccentOption.Ice
+         val themeOption by remember {
+             derivedStateOf {
+                 when (theme.value) {
+@@ -145,6 +148,9 @@ class PreferencesRootPresenter(
+                 PreferencesRootEvent.ToggleOtherAccountsExpanded -> coroutineScope.launch {
+                     appPreferencesStore.setOtherAccountsExpanded(!isOtherAccountsSectionExpanded)
+                 }
++                is PreferencesRootEvent.SetAccent -> sessionCoroutineScope.launch {
++                    enterpriseService.overrideBrandColor(sessionId = null, brandColor = event.accent.id)
++                }
+                 is PreferencesRootEvent.SetTheme -> sessionCoroutineScope.launch {
+                     when (event.theme) {
+                         ThemeOption.System -> appPreferencesStore.setTheme(Theme.System.name)
+@@ -161,6 +167,7 @@ class PreferencesRootPresenter(
+             userStatusState = userStatusState,
+             preferencesAccountState = preferencesAccountState,
+             theme = themeOption,
++            accent = accentOption,
+             availableThemeOptions = availableThemeOptions,
+             version = remember { versionFormatter.get() },
+             isMultiAccountEnabled = isMultiAccountEnabled,
+@@ -196,3 +203,14 @@ class PreferencesRootPresenter(
+         }
+     }
+ }
++
++
++/** Maps the enterprise brand colour back to an accent id (the FOSS service emits the dark accent colour). */
++private fun accentIdFor(color: androidx.compose.ui.graphics.Color?): String? = when (color?.value?.toULong()) {
++    0xFF89CFF0000000UL -> "ice"
++    0xFF7C5CFF000000UL -> "purple"
++    0xFF36C38A000000UL -> "green"
++    0xFFFFB84D000000UL -> "gold"
++    0xFFFF6B9D000000UL -> "rose"
++    else -> null
++}
+diff --git a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootState.kt b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootState.kt
+index e51de84a..6f09d308 100644
+--- a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootState.kt
++++ b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootState.kt
+@@ -25,6 +25,8 @@ data class PreferencesRootState(
+     val theme: ThemeOption,
+     val preferencesAccountState: PreferencesAccountState,
+     val availableThemeOptions: ImmutableList<ThemeOption>,
++    val accent: AccentOption = AccentOption.Ice,
++    val availableAccentOptions: ImmutableList<AccentOption> = kotlinx.collections.immutable.persistentListOf(*AccentOption.entries.toTypedArray()),
+     val userStatusState: UserStatusState?,
+     val version: String,
+     val isMultiAccountEnabled: Boolean,
+@@ -38,6 +40,24 @@ data class PreferencesRootState(
+     val eventSink: (PreferencesRootEvent) -> Unit,
+ )
+ 
++/** Avoq accent colours; ids match `AvoqAccent` in the enterprise module and the web `accent_palettes`. */
++enum class AccentOption(val id: String, val label: String) : DropdownOption {
++    Ice("ice", "Ice Blue"),
++    Purple("purple", "Purple"),
++    Green("green", "Green"),
++        Gold("gold", "Gold"),
++    Rose("rose", "Rose"),
++    ;
++
++    @Composable
++    @ReadOnlyComposable
++    override fun getText(): String = label
++
++    companion object {
++        fun fromId(id: String?): AccentOption = entries.firstOrNull { it.id == id } ?: Ice
++    }
++}
++
+ enum class ThemeOption : DropdownOption {
+     System {
+         @Composable
+diff --git a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootView.kt b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootView.kt
+index 5481ac8b..2d860248 100644
+--- a/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootView.kt
++++ b/features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootView.kt
+@@ -227,6 +227,16 @@ private fun AppSettingsSection(
+                 state.eventSink(PreferencesRootEvent.SetTheme(themeOption))
+             }
+         )
++        PreferenceDropdown(
++            icon = CompoundIcons.Favourite(),
++            dropDownIcon = CompoundIcons.ChevronUpDown(),
++            title = "Accent colour",
++            selectedOption = state.accent,
++            options = state.availableAccentOptions,
++            onSelectOption = { accentOption ->
++                state.eventSink(PreferencesRootEvent.SetAccent(accentOption))
++            }
++        )
+         ListItem(
+             content = { Text(stringResource(id = CommonStrings.common_media_upload_quality)) },
+             leadingContent = ListItemContent.Icon(IconSource.Vector(CompoundIcons.Image())),
+diff --git a/libraries/designsystem/src/main/kotlin/io/element/android/libraries/designsystem/theme/ColorAliases.kt b/libraries/designsystem/src/main/kotlin/io/element/android/libraries/designsystem/theme/ColorAliases.kt
+index 3e0bb405..f164ca1b 100644
+--- a/libraries/designsystem/src/main/kotlin/io/element/android/libraries/designsystem/theme/ColorAliases.kt
++++ b/libraries/designsystem/src/main/kotlin/io/element/android/libraries/designsystem/theme/ColorAliases.kt
+@@ -38,12 +38,12 @@ val SemanticColors.placeholderBackground
+ // This color is not present in Semantic color, so put hard-coded value for now
+ @OptIn(CoreColorToken::class)
+ val SemanticColors.messageFromMeBackground
+-    get() = if (isLight) LightColorTokens.colorGray400 else DarkColorTokens.colorGray500
++    get() = if (isLight) Color(0xFFE1EFFF) else Color(0xFF13294A)
+ 
+ // This color is not present in Semantic color, so put hard-coded value for now
+ @OptIn(CoreColorToken::class)
+ val SemanticColors.messageFromOtherBackground
+-    get() = if (isLight) LightColorTokens.colorGray300 else DarkColorTokens.colorGray400
++    get() = if (isLight) Color(0xFFF3F6FC) else Color(0xFF101A2C)
+ 
+ // This color is not present in Semantic color, so put hard-coded value for now
+ @OptIn(CoreColorToken::class)
+@@ -52,12 +52,12 @@ val SemanticColors.progressIndicatorTrackColor
+ 
+ // Temporary color, which is not in the token right now
+ val SemanticColors.temporaryColorBgSpecial
+-    get() = if (isLight) Color(0xFFE4E8F0) else Color(0xFF3A4048)
++    get() = if (isLight) Color(0xFFE6EEFB) else Color(0xFF12254D)
+ 
+ // This color is not present in Semantic color, so put hard-coded value for now
+ @OptIn(CoreColorToken::class)
+ val SemanticColors.pinDigitBg
+-    get() = if (isLight) LightColorTokens.colorGray300 else DarkColorTokens.colorGray400
++    get() = if (isLight) Color(0xFFF3F6FC) else Color(0xFF101A2C)
+ 
+ @OptIn(CoreColorToken::class)
+ val SemanticColors.pinnedMessageBannerIndicator
+diff --git a/libraries/usersearch/impl/src/main/kotlin/io/element/android/libraries/usersearch/impl/MatrixUserListDataSource.kt b/libraries/usersearch/impl/src/main/kotlin/io/element/android/libraries/usersearch/impl/MatrixUserListDataSource.kt
+index 3d433186..77581147 100644
+--- a/libraries/usersearch/impl/src/main/kotlin/io/element/android/libraries/usersearch/impl/MatrixUserListDataSource.kt
++++ b/libraries/usersearch/impl/src/main/kotlin/io/element/android/libraries/usersearch/impl/MatrixUserListDataSource.kt
+@@ -20,7 +20,7 @@ class MatrixUserListDataSource(
+     private val client: MatrixClient
+ ) : UserListDataSource {
+     override suspend fun search(query: String, count: Long): List<MatrixUser> {
+-        val res = client.searchUsers(query, count)
++        val res = client.searchUsers(AvoqVanity.searchTerm(query), count)
+         return res.getOrNull()?.results.orEmpty()
+     }
+ 
+@@ -28,3 +28,21 @@ class MatrixUserListDataSource(
+         return client.getProfile(userId).getOrNull()
+     }
+ }
++
++/** Avoq: T9 / E.161 vanity words. Letters after a +696 prefix become keypad digits; other terms pass through. */
++object AvoqVanity {
++    private val keypad = mapOf(
++        'A' to '2', 'B' to '2', 'C' to '2', 'D' to '3', 'E' to '3', 'F' to '3', 'G' to '4', 'H' to '4', 'I' to '4',
++        'J' to '5', 'K' to '5', 'L' to '5', 'M' to '6', 'N' to '6', 'O' to '6', 'P' to '7', 'Q' to '7', 'R' to '7', 'S' to '7',
++        'T' to '8', 'U' to '8', 'V' to '8', 'W' to '9', 'X' to '9', 'Y' to '9', 'Z' to '9',
++    )
++    private val prefixed = Regex("""^\s*(\+|00)?696[\s.-]*([A-Za-z0-9\s.-]{1,14})$""")
++
++    fun searchTerm(term: String): String {
++        val m = prefixed.find(term) ?: return term
++        val rest = m.groupValues[2].replace(Regex("""[\s.-]"""), "").uppercase()
++        if (rest.none { it.isLetter() }) return term
++        val digits = rest.map { keypad[it] ?: it }.joinToString("")
++        return "+696 " + digits.take(4) + if (digits.length > 4) " " + digits.drop(4) else ""
++    }
++}
+diff --git a/plugins/src/main/kotlin/ModulesConfig.kt b/plugins/src/main/kotlin/ModulesConfig.kt
+index 60324c26..20059973 100644
+--- a/plugins/src/main/kotlin/ModulesConfig.kt
++++ b/plugins/src/main/kotlin/ModulesConfig.kt
+@@ -33,10 +33,7 @@ object ModulesConfig {
+             AnalyticsConfig.Disabled
+         }
+     } else {
+-        println("Analytics enabled with Posthog and Sentry")
+-        AnalyticsConfig.Enabled(
+-            withPosthog = true,
+-            withSentry = true,
+-        )
++        println("Analytics disabled (Avoq)")
++        AnalyticsConfig.Disabled
+     }
+ }
+diff --git a/plugins/src/main/kotlin/config/BuildTimeConfig.kt b/plugins/src/main/kotlin/config/BuildTimeConfig.kt
+index 06fc440b..a7a83089 100644
+--- a/plugins/src/main/kotlin/config/BuildTimeConfig.kt
++++ b/plugins/src/main/kotlin/config/BuildTimeConfig.kt
+@@ -9,16 +9,16 @@
+ package config
+ 
+ object BuildTimeConfig {
+-    const val APPLICATION_ID = "io.element.android.x"
+-    const val APPLICATION_NAME = "Element X"
+-    val METADATA_HOST_REVERSED: String? = null
+-    val OAUTH_CLIENT_URL_PATH: String? = "apps/android"
+-    val URL_WEBSITE: String? = null
+-    val URL_LOGO: String? = null
+-    val URL_COPYRIGHT: String? = null
+-    val URL_ACCEPTABLE_USE: String? = null
+-    val URL_PRIVACY: String? = null
+-    val URL_POLICY: String? = null
++    const val APPLICATION_ID = "com.avoq.messenger"
++    const val APPLICATION_NAME = "Avoq Beta"
++    val METADATA_HOST_REVERSED: String? = "localhost"
++    val OAUTH_CLIENT_URL_PATH: String? = null
++    val URL_WEBSITE: String? = "http://localhost:4100"
++    val URL_LOGO: String? = "http://localhost:4100/avoq/logo.png"
++    val URL_COPYRIGHT: String? = "http://localhost:4100/source"
++    val URL_ACCEPTABLE_USE: String? = "http://localhost:4100/terms"
++    val URL_PRIVACY: String? = "http://localhost:4100/privacy"
++    val URL_POLICY: String? = "http://localhost:4100/privacy"
+     val SERVICES_MAPTILER_BASE_URL: String? = null
+     val SERVICES_MAPTILER_APIKEY: String? = null
+     val SERVICES_MAPTILER_LIGHT_MAPID: String? = null
+@@ -29,11 +29,11 @@ object BuildTimeConfig {
+     val SERVICES_SENTRY_DSN_RUST: String? = null
+     val BUG_REPORT_URL: String? = null
+     val BUG_REPORT_APP_NAME: String? = null
+-    const val PUSH_CONFIG_INCLUDE_FIREBASE: Boolean = true
++    const val PUSH_CONFIG_INCLUDE_FIREBASE: Boolean = false
+     const val PUSH_CONFIG_INCLUDE_UNIFIED_PUSH: Boolean = true
+     val PUSHER_APP_ID_RELEASE: String? = null
+     val PUSHER_APP_ID_DEBUG: String? = null
+     val PUSHER_APP_ID_NIGHTLY: String? = null
+-    const val ELEMENT_LINKS_ENABLED: Boolean = true
++    const val ELEMENT_LINKS_ENABLED: Boolean = false
+     const val ELEMENT_MOBILE_LINK_PATH: String = "/element/"
+ }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Avoq nightly encrypted backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/avoq/backup.env
+# the plain work copies live in a private /tmp that systemd discards when the run ends, however it ends
+PrivateTmp=true
+ExecStart=/usr/local/bin/avoq-backup.sh
+Nice=10
+IOSchedulingClass=idle
