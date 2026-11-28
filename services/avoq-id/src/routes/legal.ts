@@ -29,8 +29,8 @@ export function legalRoutes(): Router {
   r.get("/beta", (_req, res) =>
     res.type("html").send(
       page(
-        "Public beta",
-        `<div class="card"><h1>Avoq public beta</h1>
+        "Wave 1 Private Beta",
+        `<div class="card"><h1>AVOQ Wave 1 Private Beta</h1>
         <p>This is a beta. Expect rough edges, and read what it does differently from a finished messenger:</p>
         <ul>
           <li><b>72-hour server memory.</b> The server deletes encrypted messages and media 72 hours after they were sent. Your devices keep what they already received. A device that stays offline for more than three days misses what was sent meanwhile, and a device added later sees at most the last three days.</li>
@@ -51,15 +51,14 @@ export function legalRoutes(): Router {
 
 /** Privacy policy. Every period below is the one the code and the server configuration enforce; change both together. */
 const PRIVACY_HTML = `<div class="card"><h1>Privacy Policy</h1>
-<p><small>Last updated 27 November 2026. Applies to AVOQ Messenger (Android and Web/PWA), AVOQ ID and the +696 number portal.</small></p>
+<p><small>Last updated 28 November 2026. Applies to AVOQ Messenger (Android and Web/PWA), AVOQ ID and the +696 number portal.</small></p>
 <p>AVOQ is built around minimal data collection. We do not ask for your name or documents, do not use advertising trackers, do not sell user data, and delete data as soon as it is no longer needed. This page lists everything we do keep, why, and for how long.</p></div>
 
 <div class="card"><h2>What we keep and for how long</h2><table class="kv">
-<tr><td><b>Phone number</b> (if you sign in by phone)</td><td>Stored only as a keyed hash (HMAC-SHA256), never as the number itself. Kept until you delete your account.</td></tr>
-<tr><td><b>Telegram account</b> (if you sign in with Telegram)</td><td>Stored only as a keyed hash (HMAC-SHA256) of your Telegram user ID. We never store your phone number, name, username or chat. Kept until you delete your account.</td></tr>
+<tr><td><b>Telegram account</b></td><td>You sign in with a one-time code from our Telegram bot @AvoqIdBot. We store only a keyed hash (HMAC-SHA256) of your Telegram user ID. We never ask for, receive or store your phone number, and we do not store your name, Telegram username or the chat. Kept until you delete your account.</td></tr>
 <tr><td><b>Telegram sign-in link</b></td><td>A one-time token, stored only as a hash and tied to the first Telegram account that opens it. Valid for 10 minutes; deleted when used or after it expires.</td></tr>
 <tr><td><b>Sign-in code</b></td><td>Stored only as a hash. Deleted when used or after 5 minutes.</td></tr>
-<tr><td><b>Code request records</b></td><td>The phone or Telegram hash and a time, used to limit how many codes can be requested. Deleted after about 2 hours.</td></tr>
+<tr><td><b>Code request records</b></td><td>The keyed Telegram hash and a time, used to limit how many codes can be requested. Deleted after about 2 hours.</td></tr>
 <tr><td><b>Wallet addresses</b> you connect</td><td>Kept until you remove them by deleting your account.</td></tr>
 <tr><td><b>Username</b></td><td>Kept until you change it or delete your account.</td></tr>
 <tr><td><b>Display preferences</b></td><td>How you are shown in the messenger (number, keypad word or username). Kept until you change them or delete your account.</td></tr>
@@ -70,8 +69,7 @@ const PRIVACY_HTML = `<div class="card"><h1>Privacy Policy</h1>
 </table></div>
 
 <div class="card"><h2>Who else sees what</h2>
-<p><b>Telegram (AVOQ sign-in bot).</b> When you sign in with Telegram, you open our bot @AvoqIdBot and it sends you a one-time code in a private chat. Telegram delivers that chat and handles it under its own privacy policy, as with any Telegram conversation. Our server receives your message from Telegram, keeps only the keyed hash of your Telegram user ID, and never stores your phone number, name, username or the chat itself.</p>
-<p><b>Telegram (Telegram Gateway).</b> When phone sign-in is offered and you sign in by phone, we send your phone number and the 6-digit code to Telegram, which delivers the code to your Telegram app. Telegram receives the number only to deliver the code and handles it under its own privacy policy. If you sign in with an AVOQ +696 number and your wallet, no phone number is involved at all.</p>
+<p><b>Telegram (AVOQ sign-in bot).</b> To sign in, you open our bot @AvoqIdBot and it sends you a one-time code in a private chat. Telegram delivers that chat and handles it under its own privacy policy, as with any Telegram conversation. Our server receives your message from Telegram, keeps only the keyed hash of your Telegram user ID, and never stores your phone number, name, username or the chat itself.</p>
 <p><b>Cloudflare Turnstile.</b> The code request form may show a Cloudflare check against automated abuse. Cloudflare sees your IP address and browser signals for that check.</p>
 <p><b>Ethereum.</b> +696 numbers are NFTs on the public Ethereum blockchain. Who owns which number, the keypad word set on it and every transfer are public there and cannot be deleted by anyone. Our server reads the chain through a node provider; your device does not.</p>
 <p><b>Market prices.</b> Our server fetches prices from a data provider. Your device never contacts it.</p>
@@ -83,7 +81,7 @@ const PRIVACY_HTML = `<div class="card"><h1>Privacy Policy</h1>
 <p><b>Public blockchain data.</b> Interactions with AVOQ smart contracts ($VOQ, presale, and +696 ERC-721 numbers) occur on the public Ethereum blockchain and are permanently public and immutable.</p></div>
 
 <div class="card"><h2>Your rights</h2>
-<p>You can see your account in the <a href="/portal">portal</a>, change your username, and <a href="/portal/account/delete">delete your account</a> at any time. Deleting removes your phone or Telegram hash, wallet links, username, sessions and messenger account at once; backups that still hold them are overwritten within 14 days. Your +696 NFT stays in your wallet because it is yours, not ours.</p>
+<p>You can see your account in the <a href="/portal">portal</a>, change your username, and <a href="/portal/account/delete">delete your account</a> at any time. Deleting removes your Telegram hash, wallet links, username, sessions and messenger account at once; backups that still hold them are overwritten within 14 days. Your +696 NFT stays in your wallet because it is yours, not ours.</p>
 <p>You may request access, correction, or erasure of your data at any time via <a href="mailto:contact@avoq.fi">contact@avoq.fi</a>. Under data protection law (such as the GDPR) you may also complain to your data protection authority.</p></div>
 
 <div class="card"><h2>Other</h2>
@@ -109,4 +107,4 @@ const TERMS_HTML = `<div class="card"><h1>AVOQ Terms of Use &amp; Beta Disclaime
 <p>+696 claim credits are a per-wallet, non-transferable utility entitlement calculated live from a wallet's eligible $VOQ holdings (held or presale-owed), minus credits already used by that wallet. Credits themselves cannot be sent, traded, or sold between wallets, and confer no right to financial return, equity, or dividends.</p>
 <p>Minted +696 numbers are standard ERC-721 tokens on Ethereum. Upon transfer, the number's visual look level and Genesis status remain permanently attached to the token, while any personal keypad word and active material selection reset to defaults for the new owner. A number's on-chain Class (Ordinary or Premium) is determined strictly by its digit pattern; choosing a Level 3 visual finish for an Ordinary number (with or without a keypad word) with 4 credits sets its permanent look level to Level 3 without changing its Class.</p></div>
 
-<div class="card"><p><a href="/privacy">Privacy Notice</a> · <a href="/beta">Public beta</a> · <a href="mailto:contact@avoq.fi">contact@avoq.fi</a></p></div>`;
+<div class="card"><p><a href="/privacy">Privacy Notice</a> · <a href="/beta">Wave 1 Private Beta</a> · <a href="mailto:contact@avoq.fi">contact@avoq.fi</a></p></div>`;

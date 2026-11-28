@@ -1,7 +1,7 @@
 {
     "name": "Avoq Beta",
     "short_name": "Avoq",
-    "description": "Avoq Messenger (public beta)",
+    "description": "Avoq Messenger (Wave 1 Private Beta)",
     "display": "standalone",
     "background_color": "#070e1d",
     "theme_color": "#070e1d",

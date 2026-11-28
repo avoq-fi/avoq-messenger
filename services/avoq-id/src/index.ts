@@ -14,6 +14,7 @@ import { startMarketsBot } from "./marketsBot.js";
 import { allocatorAddress, syncNumbers } from "./chain.js";
 import { sweepExpiredOidcRows } from "./oidcAdapter.js";
 import { rateLimit, sameOriginOnly } from "./guards.js";
+import { contentSecurityPolicy } from "./csp.js";
 import { startMatrixDeactivationWorker } from "./accountDelete.js";
 import { startTelegramLoginBot, sweepTelegramLogins } from "./auth/telegramLogin.js";
 
@@ -31,9 +32,12 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(contentSecurityPolicy());
 app.use(rateLimit({ windowSeconds: 60, max: 120 }));
 app.use(["/interaction", "/portal"], sameOriginOnly);
 app.use("/avoq", express.static(new URL("../public/avoq", import.meta.url).pathname, { maxAge: "1d", immutable: false }));
+const FAVICON = new URL("../public/avoq/favicon.ico", import.meta.url).pathname;
+app.get("/favicon.ico", (_req, res) => res.type("image/x-icon").set("cache-control", "public, max-age=86400").sendFile(FAVICON));
 app.get("/", (_req, res) => res.redirect("/portal"));
 app.get("/healthz", (_req, res) => res.json({ ok: true, allocator: allocatorAddress }));
 app.use(interactionRoutes(provider));

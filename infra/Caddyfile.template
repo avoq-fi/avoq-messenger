@@ -85,6 +85,8 @@
 
 696.avoq.fi {
 	import security
+	# Content-Security-Policy comes from the service on every HTML page (per-response script nonce, only self and
+	# Cloudflare Turnstile); the /markets widget and the number card set their own. A static header here could not carry the nonce.
 	# the /markets widget is framed by the app: CSP frame-ancestors is set by the service itself
 	header /markets* -X-Frame-Options
 	encode zstd gzip

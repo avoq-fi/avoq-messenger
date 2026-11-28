@@ -20,6 +20,7 @@ mkdir -p "$OUT/bundles" && cp -R "$SRC/bundles/$KEEP" "$OUT/bundles/$KEEP"
 cp "$CFG" "$OUT/config.json"
 cp -R "$ROOT/clients/web/avoq" "$OUT/avoq"
 cp "$ROOT/clients/web/manifest.json" "$OUT/manifest.json"
+cp "$ROOT/clients/web/avoq/favicon.ico" "$OUT/favicon.ico"
 mkdir -p "$OUT/mobile_guide" && cp "$ROOT/clients/web/mobile_guide/index.html" "$OUT/mobile_guide/index.html"
 # the mobile guide links the beta page of the local AVOQ ID; production gets the configured one
 ID_URL="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['avoq_id_url'])" "$CFG")"
