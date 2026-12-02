@@ -23,6 +23,14 @@ The apps contain no Firebase. Android uses UnifiedPush; iOS uses APNs through a 
   (`infra/push/sygnal.yaml.template`) on `<push.domain>` and point the app's push gateway at `https://<push.domain>`.
 - The NSE (notification service extension) decrypts locally, as in Element X.
 
+## Access rules
+
+Run ntfy with `auth-default-access: deny-all` and open only the UnifiedPush topics (`up*`) to anonymous clients; let
+only the homeserver publish (in the reverse proxy) and keep subscribing (GET) open. The app sends pushers with
+`format: event_id_only`, so a push carries event id, room id, unread count and a per-device secret only, and the
+Android app accepts endpoints on its own push server only (see `clients/android/security-patch.py`). The exact
+production values are kept with the operations notes, outside this repository.
+
 ## Status
 
 Templates only: adapt the addresses and secrets to your own deployment.

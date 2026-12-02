@@ -11,7 +11,7 @@ import { TelegramLoginError, devBotCode, startTelegramLogin, telegramLink, verif
 import { rateLimit, readSignedValue, signValue } from "../guards.js";
 import { networkKey, verifyTurnstile } from "../smsPolicy.js";
 import { UsernameError, validateUsername } from "../username.js";
-import { admit, beta, recordSignup } from "../beta.js";
+import { inviteEnabled, inviteStartCheck, signUpFrom } from "../beta.js";
 
 const PENDING = "avoq_pending";
 
@@ -30,7 +30,8 @@ export function interactionRoutes(provider: Provider): Router {
   const base = (uid: string) => `/interaction/${uid}`;
 
   async function finishLogin(req: Request, res: Response, userId: string): Promise<string> {
-    const result = { login: { accountId: userId, remember: true } };
+    // never remembered: the browser keeps no sign-in that a later authorization request could reuse (see oidc.ts)
+    const result = { login: { accountId: userId, remember: false } };
     const redirect = await provider.interactionResult(req, res, result, { mergeWithLastSubmission: false });
     // Brings the Matrix display name up to date after the login reaches the homeserver (a name push missed while the
     // homeserver was down is caught up here). A first login has no Matrix account yet: registration sets the name.
@@ -86,7 +87,7 @@ export function interactionRoutes(provider: Provider): Router {
         return res.redirect(redirect);
       }
       const tab = loginTab(req);
-      res.type("html").send(renderLogin({ base: base(uid), tab, showInvite: beta.capPerDay > 0 || beta.maxAccounts > 0 }));
+      res.type("html").send(renderLogin({ base: base(uid), tab, showInvite: inviteEnabled() }));
     } catch (err) {
       next(err);
     }
@@ -100,10 +101,12 @@ export function interactionRoutes(provider: Provider): Router {
       try {
         if (!loginMethods().phone) throw new SmsError("Phone sign-in is not available. Use Telegram instead.");
         if (!(await verifyTurnstile(req.body?.["cf-turnstile-response"], req.ip))) throw new SmsError("Please complete the human check and try again.");
+        const inviteErr = inviteStartCheck(invite, req.ip);
+        if (inviteErr) throw new SmsError(inviteErr);
         const { phone, devCode } = await startSms(phoneInput);
         res.type("html").send(renderLogin({ base: base(uid), tab: "phone", phone, codeSent: true, devCode, invite }));
       } catch (e) {
-        if (e instanceof SmsError) return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "phone", phone: phoneInput, error: e.message }));
+        if (e instanceof SmsError) return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "phone", phone: phoneInput, error: e.message, invite, showInvite: inviteEnabled() }));
         throw e;
       }
     } catch (err) {
@@ -116,25 +119,28 @@ export function interactionRoutes(provider: Provider): Router {
       const { uid } = await provider.interactionDetails(req, res);
       const phone = String(req.body?.phone ?? "");
       const code = String(req.body?.code ?? "");
+      const invite = String(req.body?.invite ?? "").trim();
       let phoneHash: string;
       try {
         phoneHash = verifySms(phone, code);
       } catch (e) {
         if (e instanceof SmsError) {
           if (wantsJson(req)) return codeError(res, 400, e.message);
-          return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "phone", phone, codeSent: true, error: e.message }));
+          return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "phone", phone, codeSent: true, error: e.message, invite }));
         }
         throw e;
       }
       let userId = findUserByIdentity("phone", phoneHash);
       if (!userId) {
         // New account: the beta waiting room decides (existing accounts always sign in).
-        const a = admit(String(req.body?.invite ?? "") || undefined);
+        const a = signUpFrom(req.ip, invite || undefined, () => {
+          const id = createUser();
+          linkIdentity("phone", phoneHash, id);
+          return id;
+        });
         if (!a.ok && wantsJson(req)) return res.status(403).json({ error: a.reason, restart: true });
-        if (!a.ok) return res.status(403).type("html").send(renderLogin({ base: base(uid), tab: "phone", error: a.reason, showInvite: true, phone }));
-        userId = createUser();
-        linkIdentity("phone", phoneHash, userId);
-        recordSignup(userId, a.invite);
+        if (!a.ok) return res.status(403).type("html").send(renderLogin({ base: base(uid), tab: "phone", error: a.reason, showInvite: true, phone, invite }));
+        userId = a.userId;
       }
       return await signedIn(req, res, uid, userId);
     } catch (err) {
@@ -148,8 +154,11 @@ export function interactionRoutes(provider: Provider): Router {
       const invite = String(req.body?.invite ?? "").trim();
       if (!loginMethods().telegram) return res.redirect(base(uid));
       if (!(await verifyTurnstile(req.body?.["cf-turnstile-response"], req.ip))) {
-        return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "telegram", error: "Please complete the human check and try again.", invite, showInvite: beta.capPerDay > 0 || beta.maxAccounts > 0 }));
+        return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "telegram", error: "Please complete the human check and try again.", invite, showInvite: inviteEnabled() }));
       }
+      // a typed invite is checked before the bot step, so a wrong code never costs a Telegram round trip
+      const inviteErr = inviteStartCheck(invite, req.ip);
+      if (inviteErr) return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "telegram", error: inviteErr, invite, showInvite: true }));
       const { token, link } = startTelegramLogin();
       res.type("html").send(renderLogin({ base: base(uid), tab: "telegram", tg: { token, link }, invite, devCode: await devBotCode(token) }));
     } catch (err) {
@@ -170,17 +179,19 @@ export function interactionRoutes(provider: Provider): Router {
         if (wantsJson(req)) return codeError(res, 400, e.message);
         const again = /expired|Start again/.test(e.message);
         return res.status(400).type("html").send(
-          renderLogin({ base: base(uid), tab: "telegram", error: e.message, invite, tg: again ? undefined : { token, link: telegramLink(token) }, showInvite: beta.capPerDay > 0 || beta.maxAccounts > 0 }),
+          renderLogin({ base: base(uid), tab: "telegram", error: e.message, invite, tg: again ? undefined : { token, link: telegramLink(token) }, showInvite: inviteEnabled() }),
         );
       }
       let userId = findUserByIdentity("telegram", tgHash);
       if (!userId) {
-        const a = admit(invite || undefined);
+        const a = signUpFrom(req.ip, invite || undefined, () => {
+          const id = createUser();
+          linkIdentity("telegram", tgHash, id);
+          return id;
+        });
         if (!a.ok && wantsJson(req)) return res.status(403).json({ error: a.reason, restart: true });
         if (!a.ok) return res.status(403).type("html").send(renderLogin({ base: base(uid), tab: "telegram", error: a.reason, showInvite: true, invite }));
-        userId = createUser();
-        linkIdentity("telegram", tgHash, userId);
-        recordSignup(userId, a.invite);
+        userId = a.userId;
       }
       return await signedIn(req, res, uid, userId);
     } catch (err) {

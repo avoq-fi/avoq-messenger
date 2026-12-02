@@ -23,7 +23,7 @@ button.secondary{background:transparent;border:1px solid var(--line);color:var(-
 button.danger{background:var(--err);color:#ffffff}.kv td{vertical-align:top;padding:10px 0}.kv td:first-child{width:36%;padding-right:14px}ul{margin:4px 0 12px;padding-left:20px;color:var(--muted)}li{margin:4px 0}
 .row{display:flex;gap:8px}.row>*{flex:1}.cardbtns{flex-wrap:wrap}.cardbtns button{flex:1 1 200px}form.look{margin-top:8px;align-items:center}form.look select{flex:1 1 auto;min-width:0}form.look button{width:auto;flex:0 0 auto}select{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--fg);font-size:16px}.chk{display:flex;align-items:center;gap:6px;margin:0;flex:0 0 auto;color:var(--muted);font-size:14px}.chk input{width:auto}
 .tabs{display:flex;gap:8px;margin-bottom:16px}.tabs a{flex:1;text-align:center;padding:10px;border-radius:10px;border:1px solid var(--line);color:var(--fg);text-decoration:none}.tabs a.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
-.err{color:var(--err)}.ok{color:var(--ok)}.muted{color:var(--muted)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.err{color:var(--err)}.ok{color:var(--ok)}.invite-gate{border:1px solid var(--accent);border-radius:12px;padding:12px 14px;margin:0 0 16px}.invite-gate p{margin:0 0 8px}.muted{color:var(--muted)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .num{font-family:ui-monospace,Menlo,monospace;font-size:26px;letter-spacing:1px}.num .label{color:var(--accent);font-size:20px}form.vanity{margin-top:4px}form.vanity button{width:auto;flex:0 0 auto}form.vanity input{flex:1;font-family:ui-monospace,Menlo,monospace;text-transform:uppercase}
 .pill{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--faint)}a{color:var(--accent)}
 .brand{display:flex;align-items:center;gap:10px;margin-bottom:24px}.brand b{font-size:18px;letter-spacing:.5px}
@@ -219,6 +219,8 @@ export type LoginTab = "telegram" | "phone" | "wallet";
 
 export function loginPage(opts: {
   base: string; tab: LoginTab; error?: string; phone?: string; codeSent?: boolean; devCode?: string; chainId: number; invite?: string; showInvite?: boolean;
+  /** no open seat: the invite field leads the start form (new accounts need a code, existing ones leave it empty) */
+  inviteRequired?: boolean;
   /** which methods this server offers: phone needs a working code provider, telegram needs the login bot */
   methods?: { phone: boolean; telegram: boolean; wallet?: boolean };
   /** telegram step 2: the start link the bot answers */
@@ -234,8 +236,13 @@ export function loginPage(opts: {
   // one way to sign in: no tab bar (a lone "Telegram" tab above "Continue with Telegram" reads like two buttons)
   const tabs = tabLinks.length < 2 ? "" : `<div class="tabs">${tabLinks.map(([t, label]) => `<a class="${tab === t ? "on" : ""}" href="${base}?tab=${t}">${label}</a>`).join("")}</div>`;
   const err = opts.error ? `<p class="err" role="alert">${e(opts.error)}</p>` : "";
-  const invite = opts.showInvite
-    ? `<label>Invite code <span class="muted">(optional, skips the waiting list)</span></label><input name="invite" value="${e(opts.invite ?? "")}" autocapitalize="characters" spellcheck="false" placeholder="AVOQ-XXXXXXXX">`
+  const inviteInput = `<input name="invite" value="${e(opts.invite ?? "")}" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="AVOQ-XXXXXXXXXXXXXXXX">`;
+  // wave closed: the field comes first, before the Telegram (or phone) step; otherwise it stays an optional extra below
+  const inviteTop = opts.showInvite && opts.inviteRequired
+    ? `<div class="invite-gate"><p><b>Wave 1 is invite-only.</b> Enter your invite code (leave empty if you already have an account).</p><label>Invite code</label>${inviteInput}</div>`
+    : "";
+  const invite = opts.showInvite && !opts.inviteRequired
+    ? `<label>Invite code <span class="muted">(optional, skips the waiting list)</span></label>${inviteInput}`
     : "";
   let body: string;
   let script = "";
@@ -248,7 +255,7 @@ export function loginPage(opts: {
         <a class="muted" href="${base}?tab=telegram" style="display:block;margin-top:4px;text-align:center">Start again</a>`;
       script = otpJs;
     } else {
-      body = `<form method="post" action="${base}/telegram/start"><p>Sign in with Telegram: our bot sends you a one-time code. No phone number is shared with AVOQ.</p>
+      body = `<form method="post" action="${base}/telegram/start">${inviteTop}<p>Sign in with Telegram: our bot sends you a one-time code. No phone number is shared with AVOQ.</p>
          ${turnstileWidgetHtml()}${invite}
          <button>Continue with Telegram</button><p><small>AVOQ keeps only a salted hash of your Telegram account id: no number, name or username.</small></p></form>`;
     }
@@ -258,7 +265,7 @@ export function loginPage(opts: {
          <p>We sent a 6-digit code to <b class="mono">${e(opts.phone ?? "")}</b>.</p>${opts.devCode ? `<p class="ok">Dev mode: the code is <b class="mono">${e(opts.devCode)}</b></p>` : ""}
          ${otpField({ error: !!opts.error })}
          <button>Continue</button><a class="muted" href="${base}?tab=phone" style="display:block;margin-top:12px;text-align:center">Use another number</a></form>`
-      : `<form method="post" action="${base}/sms/start"><label>Your phone number</label><input name="phone" type="tel" placeholder="+44 7700 900123" value="${e(opts.phone ?? "")}" required autofocus>
+      : `<form method="post" action="${base}/sms/start">${inviteTop}<label>Your phone number</label><input name="phone" type="tel" placeholder="+44 7700 900123" value="${e(opts.phone ?? "")}" required autofocus>
          ${turnstileWidgetHtml()}
          ${invite}
          <button>Send code</button><p><small>Used only to send the code. We store a salted hash, never the number itself.${config.sms.provider === "telegram-gateway" ? " The code arrives as a Telegram message to this number." : ""}</small></p></form>`;

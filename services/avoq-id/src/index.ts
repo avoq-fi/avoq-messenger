@@ -20,7 +20,8 @@ import { startTelegramLoginBot, sweepTelegramLogins } from "./auth/telegramLogin
 
 const provider = buildProvider();
 const app = express();
-app.set("trust proxy", true);
+// only the local reverse proxy (Caddy on the same host) may set the client address; anything else is the peer itself
+app.set("trust proxy", "loopback");
 app.disable("x-powered-by");
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json({ limit: "64kb" }));

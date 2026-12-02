@@ -221,6 +221,13 @@ export function createSession(userId: string, ttl = 7 * 24 * 3600): string {
   return id;
 }
 
+/** Seconds left on a session, or undefined when there is none (or it has run out). */
+export function sessionSecondsLeft(id: string | undefined): number | undefined {
+  if (!id) return undefined;
+  const r = db.prepare("SELECT expires_at FROM sessions WHERE id = ? AND expires_at >= ?").get(id, now()) as { expires_at: number } | undefined;
+  return r ? r.expires_at - now() : undefined;
+}
+
 export function sessionUser(id: string | undefined): string | undefined {
   if (!id) return undefined;
   const r = db.prepare("SELECT user_id FROM sessions WHERE id = ? AND expires_at >= ?").get(id, now()) as

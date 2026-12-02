@@ -65,6 +65,141 @@ index 0000000..96ee6db
 +.mx_AvoqNewOwnerBanner strong {
 +    color: var(--cpd-color-text-critical-primary);
 +}
+diff --git a/apps/web/src/ContentMessages.avoq.test.ts b/apps/web/src/ContentMessages.avoq.test.ts
+new file mode 100644
+index 0000000..89f1e23
+--- /dev/null
++++ b/apps/web/src/ContentMessages.avoq.test.ts
+@@ -0,0 +1,59 @@
++/*
++ * SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Commercial
++ * Avoq modification of Element Web, 2026. Please see LICENSE files in the repository root for full details.
++ *
++ * Avoq: the message upload path with the real metadata gate.
++ */
++
++// @vitest-environment happy-dom
++
++import { vi, describe, it, expect, beforeEach } from "vitest";
++import { createTestClient } from "test-utils";
++
++import ContentMessages from "./ContentMessages";
++import Modal from "./Modal";
++import { isAvoqImageRefused } from "./utils/avoqImageMetadata";
++
++vi.mock("./utils/local-room", () => ({ doMaybeLocalRoomAction: vi.fn() }));
++vi.mock("./Modal", () => ({ default: { createDialog: vi.fn() } }));
++vi.mock("./components/views/dialogs/ErrorDialog", () => ({ default: () => null }));
++vi.mock("./components/views/dialogs/UploadConfirmDialog", () => ({ default: () => null }));
++vi.mock("./components/views/dialogs/UploadFailureDialog", () => ({ default: () => null }));
++
++describe("ContentMessages with the Avoq metadata gate", () => {
++    const roomId = "!room:example.org";
++    let client: ReturnType<typeof createTestClient>;
++    let contentMessages: ContentMessages;
++
++    beforeEach(() => {
++        client = createTestClient();
++        vi.mocked(client.getMediaConfig).mockResolvedValue({ "m.upload.size": 100_000_000 });
++        vi.mocked(client.isGuest).mockReturnValue(false);
++        contentMessages = new ContentMessages();
++    });
++
++    const svg = (): File => new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], "drawing.svg", { type: "image/svg+xml" });
++    const webm = (): File => new File([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])], "clip.webm", { type: "video/webm" });
++
++    it("a list with only refused files says why and sends nothing", async () => {
++        // the spinner shown while the media limits load stays open; the error dialog is closed by the user at once
++        const dialog = vi.mocked(Modal.createDialog).mockImplementation(((_component: unknown, props?: { title?: string }) => ({
++            finished: props?.title ? Promise.resolve([]) : new Promise(() => {}),
++            close: vi.fn(),
++        })) as never);
++        const send = vi.spyOn(contentMessages, "sendContentToRoom").mockResolvedValue(undefined);
++        await contentMessages.sendContentListToRoom([svg(), webm()], roomId, undefined, undefined, client);
++        expect(dialog).toHaveBeenCalledWith(
++            expect.anything(),
++            expect.objectContaining({ title: "Files not sent", description: expect.stringMatching(/drawing\.svg[\s\S]*clip\.webm/) }),
++        );
++        expect(send).not.toHaveBeenCalled();
++        expect(client.uploadContent).not.toHaveBeenCalled();
++    });
++
++    it("a direct send of a file that cannot be cleaned fails before anything is uploaded", async () => {
++        await expect(contentMessages.sendContentToRoom(webm(), roomId, undefined, client, undefined)).rejects.toSatisfy(isAvoqImageRefused);
++        await expect(contentMessages.sendContentToRoom(svg(), roomId, undefined, client, undefined)).rejects.toSatisfy(isAvoqImageRefused);
++        expect(client.uploadContent).not.toHaveBeenCalled();
++    });
++});
+diff --git a/apps/web/src/ContentMessages.test.ts b/apps/web/src/ContentMessages.test.ts
+index cac23a7..c0d4646 100644
+--- a/apps/web/src/ContentMessages.test.ts
++++ b/apps/web/src/ContentMessages.test.ts
+@@ -28,6 +28,15 @@ import { doMaybeLocalRoomAction } from "./utils/local-room";
+ import { BlurhashEncoder } from "./BlurhashEncoder";
+ import Modal from "./Modal";
+ import ErrorDialog from "./components/views/dialogs/ErrorDialog";
++
++// Avoq: these upstream tests send empty files with a made-up type. The metadata gate (tested in
++// utils/avoqMediaMetadata.test.ts and ContentMessages.avoq.test.ts) refuses those, so here it lets everything through.
++vi.mock("./utils/avoqImageMetadata", async (importOriginal) => ({
++    ...(await importOriginal<typeof import("./utils/avoqImageMetadata")>()),
++    avoqCleanUpload: async (file: Blob) => file,
++    avoqEnsureClean: async (file: Blob) => file,
++    avoqIsClean: () => true,
++}));
+ import UploadConfirmDialog from "./components/views/dialogs/UploadConfirmDialog";
+ import { _t } from "./languageHandler";
+ import { PosthogAnalytics } from "./PosthogAnalytics";
+diff --git a/apps/web/src/ContentMessages.ts b/apps/web/src/ContentMessages.ts
+index a6987ae..dea9664 100644
+--- a/apps/web/src/ContentMessages.ts
++++ b/apps/web/src/ContentMessages.ts
+@@ -60,6 +60,7 @@ import { doMaybeLocalRoomAction } from "./utils/local-room";
+ import { blobIsAnimated } from "./utils/Image.ts";
+ import { PosthogAnalytics } from "./PosthogAnalytics.ts";
+ import { cacheUploadedMedia } from "./utils/UploadedMediaCache";
++import { avoqCleanUpload, avoqEnsureClean, avoqIsClean, isAvoqImageRefused } from "./utils/avoqImageMetadata";
+ 
+ // scraped out of a macOS hidpi (5660ppm) screenshot png
+ //                  5669 px (x-axis)      , 5669 px (y-axis)      , per metre
+@@ -469,6 +470,28 @@ export default class ContentMessages {
+             }
+         }
+ 
++        // Avoq: every image and every MP4 / QuickTime file loses its metadata (and its file name) before the size check,
++        // the preview and the upload; what this browser cannot clean (SVG and other video containers included) is not sent
++        const refused: string[] = [];
++        const cleaned: File[] = [];
++        for (const original of files) {
++            try {
++                cleaned.push((await avoqCleanUpload(original)) as File);
++            } catch (e) {
++                if (!isAvoqImageRefused(e)) throw e;
++                refused.push(e.message);
++            }
++        }
++        if (refused.length > 0) {
++            const { finished } = Modal.createDialog(ErrorDialog, {
++                title: refused.length === 1 ? "File not sent" : "Files not sent",
++                description: refused.join("\n"),
++            });
++            await finished;
++        }
++        files = cleaned;
++        if (files.length === 0) return;
++
+         const tooBigFiles: File[] = [];
+         const okFiles: File[] = [];
+ 
+@@ -592,6 +615,8 @@ export default class ContentMessages {
+         replyToEvent: MatrixEvent | undefined,
+         promBefore?: Promise<any>,
+     ): Promise<void> {
++        // Avoq: the list path has cleaned it already; any other caller gets the same treatment before encryption
++        if (!avoqIsClean(file)) file = (await avoqEnsureClean(file)) as File;
+         const fileName = file.name || _t("common|attachment");
+         const content: Omit<MediaEventContent, "info"> & { info: Partial<MediaEventInfo> } = {
+             body: fileName,
 diff --git a/apps/web/src/components/structures/RoomView.tsx b/apps/web/src/components/structures/RoomView.tsx
 index a56b2e2..c95413b 100644
 --- a/apps/web/src/components/structures/RoomView.tsx
@@ -460,6 +595,729 @@ index 9876dcf..042d0dd 100644
          }
          if (newTheme && this.preferHighContrast.matches) {
              const hcTheme = findHighContrastTheme(newTheme);
+diff --git a/apps/web/src/utils/avoqImageMetadata.ts b/apps/web/src/utils/avoqImageMetadata.ts
+new file mode 100644
+index 0000000..572f41c
+--- /dev/null
++++ b/apps/web/src/utils/avoqImageMetadata.ts
+@@ -0,0 +1,366 @@
++/*
++ * SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Commercial
++ * Avoq modification of Element Web, 2026. Please see LICENSE files in the repository root for full details.
++ *
++ * Avoq: no photo or video leaves the browser with its metadata.
++ *
++ * Every file that is an image by its bytes (not by its name or MIME type, so a renamed photo sent "as a file" is caught
++ * too) is decoded and drawn again on a canvas before it is encrypted and uploaded. A canvas export carries pixels only:
++ * no EXIF (GPS, camera, serial numbers, times), no XMP, no IPTC, no comments. The orientation is applied to the pixels
++ * first, so nothing needs the old tag. The new file is called "image.jpg" (or "image.png" where transparency must
++ * survive, "image.gif" for GIFs), so the original file name (often a date and time) is not sent either.
++ *
++ * An image format the browser cannot decode (HEIC/HEIF outside Safari, TIFF, camera RAW, a broken file) is refused:
++ * sending it raw would send its metadata. GIFs are kept as they are (frames and loop) with every comment and
++ * application block removed except the loop setting; they carry no EXIF.
++ *
++ * Formats are recognised by their first bytes, so a camera RAW file, a TIFF, a JPEG 2000 or a Photoshop file is
++ * refused whatever it is called and whatever type the system gives it. SVG is refused too (it is text that carries
++ * author, tool and file paths, and can embed whole photos). MP4 / QuickTime video and audio is cleaned in place
++ * (avoqVideoMetadata.ts) and sent as "video.mp4" / "video.mov" / "audio.m4a"; any other video container is refused.
++ */
++
++import { AvoqMediaRefused, cleanIsoMedia, looksLikeIsoMedia } from "./avoqVideoMetadata";
++
++export class AvoqImageRefusedError extends Error {
++    public constructor(
++        public readonly fileName: string,
++        what: "photo" | "video" | "svg" = "photo",
++    ) {
++        super(
++            what === "photo"
++                ? `"${fileName}" was not sent: this browser cannot clean the photo's hidden details (location, camera, time). ` +
++                      "Convert it to JPEG or PNG, or send it from the AVOQ app."
++                : what === "video"
++                  ? `"${fileName}" was not sent: its hidden details (location, device, time) cannot be removed from this kind of ` +
++                    "video or audio file. Convert it to a plain MP4, or send it from the AVOQ app."
++                  : `"${fileName}" was not sent: SVG files carry hidden details (author, file paths, embedded photos) that ` +
++                    "cannot be removed safely. Export it as PNG.",
++        );
++        this.name = "AvoqImageRefusedError";
++    }
++}
++
++export type AvoqImageKind =
++    | "jpeg"
++    | "png"
++    | "webp"
++    | "gif"
++    | "heif"
++    | "avif"
++    | "tiff"
++    | "bmp"
++    | "jxl"
++    | "ico"
++    // never decodable here, always refused: camera RAW outside TIFF, JPEG 2000, JPEG XR, Photoshop, OpenEXR, GIMP, icon sets
++    | "raw"
++    | "jp2"
++    | "jxr"
++    | "psd"
++    | "exr"
++    | "xcf"
++    | "icns";
++
++const HEIF_BRANDS = new Set([
++    "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1", "mif2", "heif", "avci", "avcs", "miaf",
++]);
++/** Canon CR3 is an ISO-BMFF file with the brand "crx ". */
++const RAW_BRANDS = new Set(["crx "]);
++const AVIF_BRANDS = new Set(["avif", "avis"]);
++
++/** Image format from the first bytes, or null for anything that is not an image. */
++export function sniffImageKind(b: Uint8Array): AvoqImageKind | null {
++    const at = (i: number, s: string): boolean => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
++    if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpeg";
++    if (b.length >= 8 && b[0] === 0x89 && at(1, "PNG\r\n\x1a\n")) return "png";
++    if (b.length >= 12 && at(0, "RIFF") && at(8, "WEBP")) return "webp";
++    if (b.length >= 6 && (at(0, "GIF87a") || at(0, "GIF89a"))) return "gif";
++    // TIFF and everything built on it (DNG, CR2, NEF, ARW, PEF, SRW...), BigTIFF included
++    if (b.length >= 4 && (at(0, "II*\0") || at(0, "MM\0*") || at(0, "II+\0") || at(0, "MM\0+"))) return "tiff";
++    // camera RAW with its own signature: Fujifilm RAF, Olympus ORF, Panasonic RW2, Sigma X3F, Minolta MRW, Canon CRW
++    if (b.length >= 15 && at(0, "FUJIFILMCCD-RAW")) return "raw";
++    if (b.length >= 4 && (at(0, "IIRO") || at(0, "IIRS") || at(0, "MMOR") || at(0, "IIU\0") || at(0, "FOVb") || at(0, "\0MRM"))) return "raw";
++    if (b.length >= 14 && at(0, "II") && at(6, "HEAPCCDR")) return "raw";
++    // JPEG 2000 (JP2/JPX box file or bare codestream), JPEG XR, Photoshop, OpenEXR, GIMP, Apple icon set
++    if (b.length >= 12 && b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 0x0c && at(4, "jP  \r\n\x87\n")) return "jp2";
++    if (b.length >= 4 && b[0] === 0xff && b[1] === 0x4f && b[2] === 0xff && b[3] === 0x51) return "jp2";
++    if (b.length >= 4 && at(0, "II") && b[2] === 0xbc && (b[3] === 0 || b[3] === 1)) return "jxr";
++    if (b.length >= 4 && at(0, "8BPS")) return "psd";
++    if (b.length >= 4 && b[0] === 0x76 && b[1] === 0x2f && b[2] === 0x31 && b[3] === 0x01) return "exr";
++    if (b.length >= 8 && at(0, "gimp xcf")) return "xcf";
++    if (b.length >= 4 && at(0, "icns")) return "icns";
++    if (b.length >= 18 && at(0, "BM") && [12, 40, 52, 56, 64, 108, 124].includes(b[14] | (b[15] << 8) | (b[16] << 16) | (b[17] << 24))) {
++        return "bmp"; // "BM" plus a known DIB header size, so a text file that starts with "BM" stays a file
++    }
++    if (b.length >= 4 && b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) return "ico";
++    if ((b.length >= 2 && b[0] === 0xff && b[1] === 0x0a) || (b.length >= 12 && at(4, "JXL "))) return "jxl";
++    if (b.length >= 12 && at(4, "ftyp")) {
++        // ISO-BMFF: the major brand, then compatible brands, decide between HEIF/AVIF images and ordinary video
++        const boxSize = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
++        const end = Math.min(b.length, Math.max(16, boxSize));
++        const brands: string[] = [];
++        for (let i = 8; i + 4 <= end; i += 4) {
++            if (i === 12) continue; // minor version
++            brands.push(String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]));
++        }
++        if (brands.some((x) => RAW_BRANDS.has(x))) return "raw";
++        if (brands.some((x) => AVIF_BRANDS.has(x))) return "avif";
++        if (brands.some((x) => HEIF_BRANDS.has(x))) return "heif";
++    }
++    return null;
++}
++
++const SNIFF_BYTES = 64;
++/** SVG can start after an XML prologue, comments and a doctype: its check reads more. */
++const SVG_HEAD_BYTES = 1024;
++
++/** Video containers that are not MP4 / QuickTime: Matroska and WebM, AVI, ASF/WMV, Flash video, MPEG program and transport streams, Ogg video is not told apart from Ogg audio and stays a file. */
++export function sniffOtherVideo(b: Uint8Array): boolean {
++    const at = (i: number, s: string): boolean => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
++    if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return true; // EBML
++    if (b.length >= 12 && at(0, "RIFF") && at(8, "AVI ")) return true;
++    if (b.length >= 4 && b[0] === 0x30 && b[1] === 0x26 && b[2] === 0xb2 && b[3] === 0x75) return true; // ASF
++    if (b.length >= 3 && at(0, "FLV")) return true;
++    if (b.length >= 4 && b[0] === 0 && b[1] === 0 && b[2] === 1 && (b[3] === 0xba || b[3] === 0xb3)) return true; // MPEG-PS / MPEG-1
++    if (b.length >= 4 && at(0, ".RMF")) return true;
++    return false;
++}
++
++/** SVG by name, by declared type or by content (an XML or SVG start within the first bytes). */
++export function looksLikeSvg(name: string, type: string, head: Uint8Array): boolean {
++    if (type === "image/svg+xml" || /\.svgz?$/i.test(name)) return true;
++    const text = String.fromCharCode(...head).replace(/^\xef\xbb\xbf/, "").trimStart().toLowerCase();
++    if (text.startsWith("<svg") || text.includes("<svg")) return true;
++    // gzip: an .svgz under another name cannot be told from other gzip files and stays a file
++    return false;
++}
++
++/** Largest MP4 / QuickTime file cleaned in memory. */
++const MAX_MEDIA_BYTES = 1024 * 1024 * 1024;
++
++async function cleanVideo(file: Blob, name: string): Promise<File> {
++    if (file.size > MAX_MEDIA_BYTES) throw new AvoqImageRefusedError(name, "video");
++    try {
++        const out = cleanIsoMedia(new Uint8Array(await file.arrayBuffer()));
++        const [newName, type] =
++            out.kind === "audio" ? ["audio.m4a", "audio/mp4"] : out.quickTime ? ["video.mov", "video/quicktime"] : ["video.mp4", "video/mp4"];
++        return new File([out.data as Uint8Array<ArrayBuffer>], newName, { type });
++    } catch (e) {
++        if (!(e instanceof AvoqMediaRefused) && !(e instanceof RangeError)) throw e;
++        throw new AvoqImageRefusedError(name, "video");
++    }
++}
++
++async function headBytes(file: Blob, n = SNIFF_BYTES): Promise<Uint8Array> {
++    return new Uint8Array(await file.slice(0, n).arrayBuffer());
++}
++
++const AUDIO_EXTENSIONS = /^(mp3|m4a|aac|ogg|oga|opus|wav|flac|amr|wma|aif|aiff|weba|mka)$/;
++
++/**
++ * The name a file that is neither a picture nor a video is sent under: "audio.<ext>" or "file.<ext>", never the name
++ * it had on the device (recorder and scanner names carry dates, document names often more). Only a plain extension of
++ * the original is kept. The content of audio files and documents is not cleaned.
++ */
++export function neutralName(name: string, type: string): string {
++    const m = /\.([A-Za-z0-9]{1,8})$/.exec(name);
++    const ext = m ? m[1].toLowerCase() : "";
++    const base = type.startsWith("audio/") || AUDIO_EXTENSIONS.test(ext) ? "audio" : "file";
++    return ext ? `${base}.${ext}` : base;
++}
++
++/**
++ * GIF without metadata: keeps the header, colour tables, frames and the NETSCAPE/ANIMEXTS loop block, drops comment
++ * blocks, plain-text blocks and every other application block (XMP lives there). Throws on a malformed file.
++ */
++export function stripGif(src: Uint8Array): Uint8Array<ArrayBuffer> {
++    const out: number[] = [];
++    let p = 0;
++    const need = (n: number): void => {
++        if (p + n > src.length) throw new Error("truncated GIF");
++    };
++    const copy = (n: number): void => {
++        need(n);
++        for (let i = 0; i < n; i++) out.push(src[p + i]);
++        p += n;
++    };
++    const skipSubBlocks = (keep: boolean): void => {
++        for (;;) {
++            need(1);
++            const len = src[p];
++            if (keep) copy(len + 1);
++            else p += len + 1;
++            if (len === 0) return;
++        }
++    };
++    copy(6); // header
++    need(7);
++    const flags = src[p + 4];
++    copy(7); // logical screen descriptor
++    if (flags & 0x80) copy(3 * (1 << ((flags & 0x07) + 1)));
++    for (;;) {
++        need(1);
++        const intro = src[p];
++        if (intro === 0x3b) {
++            copy(1);
++            return new Uint8Array(out);
++        }
++        if (intro === 0x2c) {
++            need(10);
++            const f = src[p + 9];
++            copy(10);
++            if (f & 0x80) copy(3 * (1 << ((f & 0x07) + 1)));
++            copy(1); // LZW minimum code size
++            skipSubBlocks(true);
++        } else if (intro === 0x21) {
++            need(2);
++            const label = src[p + 1];
++            if (label === 0xf9) {
++                copy(2); // graphic control extension: frame timing and transparency
++                skipSubBlocks(true);
++            } else if (label === 0xff) {
++                need(3);
++                const blockLen = src[p + 2];
++                need(3 + blockLen);
++                const id = String.fromCharCode(...src.subarray(p + 3, p + 3 + Math.min(blockLen, 11)));
++                if (id === "NETSCAPE2.0" || id === "ANIMEXTS1.0") {
++                    copy(3 + blockLen);
++                    skipSubBlocks(true);
++                } else {
++                    p += 3 + blockLen;
++                    skipSubBlocks(false);
++                }
++            } else {
++                p += 2; // comment (0xfe), plain text (0x01) and unknown extensions go
++                skipSubBlocks(false);
++            }
++        } else {
++            throw new Error("malformed GIF");
++        }
++    }
++}
++
++type Canvas = OffscreenCanvas | HTMLCanvasElement;
++
++function newCanvas(w: number, h: number): Canvas {
++    if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
++    const c = document.createElement("canvas");
++    c.width = w;
++    c.height = h;
++    return c;
++}
++
++async function canvasBlob(c: Canvas, type: string, quality?: number): Promise<Blob> {
++    if ("convertToBlob" in c) return c.convertToBlob({ type, quality });
++    return new Promise((resolve, reject) =>
++        (c as HTMLCanvasElement).toBlob((b) => (b ? resolve(b) : reject(new Error("canvas export failed"))), type, quality),
++    );
++}
++
++function hasTransparency(ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, w: number, h: number): boolean {
++    const data = ctx.getImageData(0, 0, w, h).data;
++    for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return true;
++    return false;
++}
++
++const JPEG_QUALITY = 0.9;
++
++/** Decodes, applies the orientation, draws and exports: pixels only. */
++async function reencode(file: Blob, kind: AvoqImageKind): Promise<File> {
++    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
++    try {
++        const { width, height } = bitmap;
++        if (!width || !height) throw new Error("empty image");
++        const canvas = newCanvas(width, height);
++        const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
++        if (!ctx) throw new Error("no 2d context");
++        ctx.drawImage(bitmap, 0, 0);
++        // transparency survives as PNG (PNG and WebP stickers, logos); every photo becomes a JPEG
++        const keepAlpha = (kind === "png" || kind === "webp" || kind === "avif" || kind === "ico") && hasTransparency(ctx, width, height);
++        const asPng = kind === "png" || keepAlpha;
++        if (!asPng) {
++            // JPEG has no alpha: paint on white below the picture (a fully opaque picture is unchanged)
++            ctx.globalCompositeOperation = "destination-over";
++            ctx.fillStyle = "#ffffff";
++            ctx.fillRect(0, 0, width, height);
++        }
++        const type = asPng ? "image/png" : "image/jpeg";
++        const blob = await canvasBlob(canvas, type, asPng ? undefined : JPEG_QUALITY);
++        if (blob.type !== type) throw new Error(`browser exported ${blob.type || "nothing"} instead of ${type}`);
++        return new File([blob], asPng ? "image.png" : "image.jpg", { type });
++    } finally {
++        bitmap.close();
++    }
++}
++
++/** Files this module produced or passed (not an image): the send path does not clean them twice. */
++const checked = new WeakSet<Blob>();
++
++/**
++ * The file to upload in place of `file`: the same file when it is not an image, a metadata-free copy when it is.
++ * Throws `AvoqImageRefusedError` when an image cannot be cleaned (nothing is sent then).
++ */
++export async function avoqCleanUpload<T extends Blob>(file: T): Promise<T | File> {
++    const name = (file as Blob & { name?: string }).name || "image";
++    let kind: AvoqImageKind | null;
++    try {
++        kind = sniffImageKind(await headBytes(file));
++    } catch {
++        throw new AvoqImageRefusedError(name);
++    }
++    if (!kind) {
++        const head = await headBytes(file, SVG_HEAD_BYTES);
++        if (looksLikeSvg(name, file.type, head)) throw new AvoqImageRefusedError(name, "svg");
++        // MP4 / QuickTime video and audio is cleaned in place; any other video container is refused
++        if (looksLikeIsoMedia(head)) {
++            const clean = await cleanVideo(file, name);
++            checked.add(clean);
++            return clean;
++        }
++        if (sniffOtherVideo(head) || file.type.startsWith("video/")) throw new AvoqImageRefusedError(name, "video");
++        // not an image by its bytes; an image MIME type on unknown bytes is not trusted either
++        if (file.type.startsWith("image/")) throw new AvoqImageRefusedError(name);
++        // the content passes as it is, under a neutral name
++        const neutral = new File([file], neutralName(name, file.type), { type: file.type });
++        checked.add(neutral);
++        return neutral;
++    }
++    try {
++        const clean =
++            kind === "gif"
++                ? new File([stripGif(new Uint8Array(await file.arrayBuffer())) as Uint8Array<ArrayBuffer>], "image.gif", { type: "image/gif" })
++                : await reencode(file, kind);
++        checked.add(clean);
++        return clean;
++    } catch {
++        throw new AvoqImageRefusedError(name);
++    }
++}
++
++/** True for a file that already went through `avoqCleanUpload`: the send path then starts without waiting. */
++export function avoqIsClean(file: Blob): boolean {
++    return checked.has(file);
++}
++
++/** Same as `avoqCleanUpload`, but a file that already went through it is returned as it is. */
++export async function avoqEnsureClean<T extends Blob>(file: T): Promise<T | File> {
++    return checked.has(file) ? file : avoqCleanUpload(file);
++}
++
++/**
++ * For uploads outside the message path (avatars, room and space icons, anything a widget or a command uploads): every
++ * plaintext upload goes through the same check by its bytes, so an SVG or a renamed photo is caught here too.
++ * Only the encrypted attachments pass untouched: they are blobs without a type and without a name, made by the message
++ * path after it cleaned the file.
++ */
++export async function avoqCleanPlainUpload<T>(file: T): Promise<T | File> {
++    if (!(file instanceof Blob)) return file;
++    const name = (file as Blob & { name?: string }).name ?? "";
++    if (file.type === "" && name === "") return file;
++    return avoqEnsureClean(file);
++}
++
++/** True for a refused image; used by the upload paths to show the reason instead of a generic failure. */
++export function isAvoqImageRefused(e: unknown): e is AvoqImageRefusedError {
++    return e instanceof AvoqImageRefusedError;
++}
+diff --git a/apps/web/src/utils/avoqMediaMetadata.test.ts b/apps/web/src/utils/avoqMediaMetadata.test.ts
+new file mode 100644
+index 0000000..4947f17
+--- /dev/null
++++ b/apps/web/src/utils/avoqMediaMetadata.test.ts
+@@ -0,0 +1,345 @@
++/*
++ * SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Commercial
++ * Avoq modification of Element Web, 2026. Please see LICENSE files in the repository root for full details.
++ *
++ * Avoq: tests for the metadata cleaning of uploads (formats by their bytes, SVG refused, MP4 / QuickTime cleaned).
++ */
++
++import { describe, it, expect } from "vitest";
++
++import { AvoqMediaRefused, cleanIsoMedia, looksLikeIsoMedia } from "./avoqVideoMetadata";
++import {
++    avoqCleanPlainUpload,
++    avoqCleanUpload,
++    isAvoqImageRefused,
++    looksLikeSvg,
++    neutralName,
++    sniffImageKind,
++    sniffOtherVideo,
++} from "./avoqImageMetadata";
++
++// ---------------------------------------------------------------- a small MP4 builder
++
++const enc = (s: string): number[] => [...s].map((c) => c.charCodeAt(0));
++const be32 = (n: number): number[] => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
++const box = (type: string, ...parts: (number[] | Uint8Array)[]): number[] => {
++    const body = parts.flatMap((p) => [...p]);
++    return [...be32(body.length + 8), ...enc(type), ...body];
++};
++const full = (type: string, ...parts: number[][]): number[] => box(type, [0, 0, 0, 0], ...parts);
++const zeros = (n: number): number[] => new Array(n).fill(0);
++
++const SECRET = "SECRET+45.8150+015.9819/";
++const TIME = be32(0xe1b2c3d4); // a creation time that must not survive
++
++interface TrackOpts {
++    handler: string;
++    samples: number[][];
++    /** absolute offsets, filled in by `mp4` */
++    offsets?: number[];
++    fixedSize?: number;
++    external?: boolean;
++}
++
++function trak(t: TrackOpts): number[] {
++    const video = t.handler === "vide";
++    const entry = video
++        ? box(
++              "avc1",
++              zeros(6),
++              [0, 1], // data reference index
++              zeros(16),
++              [0, 160, 0, 120],
++              zeros(8),
++              zeros(4),
++              [0, 1],
++              [...enc("SECRETENCODER NAME"), ...zeros(14)], // 32 bytes compressor name
++              [0, 24],
++              [0xff, 0xff],
++              box("avcC", [1, 2, 3, 4]),
++              box("uuid", enc(SECRET)),
++          )
++        : box(t.handler === "soun" ? "mp4a" : "gpmd", zeros(6), [0, 1], zeros(20));
++    const stsz =
++        t.fixedSize !== undefined
++            ? full("stsz", be32(t.fixedSize), be32(t.samples.length))
++            : full("stsz", be32(0), be32(t.samples.length), ...t.samples.map((s) => be32(s.length)));
++    const stbl = box(
++        "stbl",
++        full("stsd", be32(1), entry),
++        full("stts", be32(1), be32(t.samples.length), be32(100)),
++        // one sample per chunk
++        full("stsc", be32(1), be32(1), be32(1), be32(1)),
++        stsz,
++        full("stco", be32(t.samples.length), ...(t.offsets ?? t.samples.map(() => 0)).map(be32)),
++    );
++    const dref = full("dref", be32(1), box("url ", [0, 0, 0, t.external ? 0 : 1], t.external ? enc("http://example.org/x") : []));
++    return box(
++        "trak",
++        full("tkhd", TIME, TIME, be32(1), zeros(60)),
++        box(
++            "mdia",
++            full("mdhd", TIME, TIME, be32(1000), be32(1000), zeros(4)),
++            full("hdlr", zeros(4), enc(t.handler), zeros(12), enc("SECRET Camera Handler\0")),
++            box("minf", video ? full("vmhd", zeros(8)) : full("smhd", zeros(4)), box("dinf", dref), stbl),
++        ),
++        box("udta", box("\xa9xyz", enc(SECRET))),
++        box("meta", enc(SECRET)),
++        box("tref", box("cdsc", be32(2))),
++    );
++}
++
++interface Mp4Opts {
++    tracks: TrackOpts[];
++    /** bytes in the media data that no sample uses */
++    hidden?: number[];
++    moovFirst?: boolean;
++    fragmented?: boolean;
++    brand?: string;
++}
++
++function mp4(o: Mp4Opts): Uint8Array {
++    const ftyp = box("ftyp", enc(o.brand ?? "isom"), be32(0), enc("isommp42"));
++    const build = (): { moov: number[]; mdat: number[] } => {
++        const moov = box(
++            "moov",
++            full("mvhd", TIME, TIME, be32(1000), be32(1000), zeros(80)),
++            ...o.tracks.map(trak),
++            box("udta", box("\xa9xyz", enc(SECRET)), box("\xa9mak", enc("SECRETMAKE"))),
++            box("meta", enc(`mdta com.apple.quicktime.location.ISO6709 ${SECRET}`)),
++            box("uuid", enc(`<x:xmpmeta>${SECRET}</x:xmpmeta>`)),
++        );
++        const mdat = box("mdat", ...o.tracks.flatMap((t) => t.samples), o.hidden ?? []);
++        return { moov, mdat };
++    };
++    // two passes: the first gives the sizes, the second writes the offsets
++    for (let pass = 0; pass < 2; pass++) {
++        const { moov } = build();
++        let p = ftyp.length + (o.moovFirst ? moov.length : 0) + 8;
++        for (const t of o.tracks) {
++            t.offsets = t.samples.map((s) => {
++                const at = p;
++                p += s.length;
++                return at;
++            });
++        }
++    }
++    const { moov, mdat } = build();
++    const tail = [...box("free", enc(SECRET)), ...box("XMP_", enc(SECRET)), ...(o.fragmented ? box("moof", zeros(8)) : [])];
++    return new Uint8Array(o.moovFirst ? [...ftyp, ...moov, ...mdat, ...tail] : [...ftyp, ...mdat, ...moov, ...tail]);
++}
++
++const text = (b: Uint8Array): string => String.fromCharCode(...b);
++const videoSamples = (): number[][] => [enc("VIDEO-FRAME-ONE-0123456789"), enc("VIDEO-FRAME-TWO-0123456789")];
++const audioSamples = (): number[][] => [enc("AUDIO-PACKET-ONE-abcdefghij"), enc("AUDIO-PACKET-TWO-abcdefghij")];
++const gpsSamples = (): number[][] => [enc(`GPMD ${SECRET}`)];
++
++function standardFile(moovFirst: boolean): Uint8Array {
++    return mp4({
++        tracks: [
++            { handler: "vide", samples: videoSamples() },
++            { handler: "soun", samples: audioSamples() },
++            { handler: "meta", samples: gpsSamples() },
++        ],
++        hidden: enc(`HIDDEN ${SECRET}`),
++        moovFirst,
++    });
++}
++
++describe("Avoq video cleaning (MP4 / QuickTime)", () => {
++    it.each([false, true])("removes location, device, times and data tracks without moving a byte (moov first: %s)", (moovFirst) => {
++        const original = standardFile(moovFirst);
++        expect(text(original)).toContain("SECRET");
++        const before = original.slice();
++        const out = cleanIsoMedia(original);
++
++        expect(out.kind).toBe("video");
++        expect(out.quickTime).toBe(false);
++        expect(out.data.length).toBe(before.length);
++        const after = text(out.data);
++        expect(after).not.toContain("SECRET");
++        expect(after).not.toContain("45.8150");
++        expect(after).not.toContain("GPMD");
++        expect(after).not.toContain("HIDDEN");
++        expect(after).not.toContain("xmpmeta");
++        expect(after).not.toContain("udta");
++        expect(after).not.toContain("tref");
++        // the creation time is gone everywhere
++        expect(after).not.toContain(text(new Uint8Array(TIME)));
++        // pictures and sound are where they were, byte for byte
++        for (const sample of [...videoSamples(), ...audioSamples()]) {
++            const at = text(before).indexOf(text(new Uint8Array(sample)));
++            expect(at).toBeGreaterThan(0);
++            expect(after.indexOf(text(new Uint8Array(sample)))).toBe(at);
++        }
++        // one video and one sound track are left
++        expect(after.split("trak").length - 1).toBe(2);
++        expect(after).toContain("avcC");
++        // cleaning a clean file changes nothing
++        const again = cleanIsoMedia(out.data.slice());
++        expect(text(again.data)).toBe(after);
++    });
++
++    it("keeps an audio-only file as audio and a QuickTime file as QuickTime", () => {
++        expect(cleanIsoMedia(mp4({ tracks: [{ handler: "soun", samples: audioSamples() }] })).kind).toBe("audio");
++        expect(cleanIsoMedia(mp4({ tracks: [{ handler: "vide", samples: videoSamples() }], brand: "qt  " })).quickTime).toBe(true);
++    });
++
++    it("refuses what it cannot check instead of passing it on", () => {
++        const refuse = (b: Uint8Array): void => {
++            expect(() => cleanIsoMedia(b)).toThrow(AvoqMediaRefused);
++        };
++        // fragmented
++        refuse(mp4({ tracks: [{ handler: "vide", samples: videoSamples() }], fragmented: true }));
++        // no video or sound at all
++        refuse(mp4({ tracks: [{ handler: "meta", samples: gpsSamples() }] }));
++        // media stored outside the file
++        refuse(mp4({ tracks: [{ handler: "vide", samples: videoSamples(), external: true }] }));
++        // QuickTime sound whose "sample size" counts frames, not bytes
++        refuse(mp4({ tracks: [{ handler: "vide", samples: videoSamples() }, { handler: "soun", samples: audioSamples(), fixedSize: 1 }] }));
++        // most of the media data belongs to no picture or sound sample
++        refuse(mp4({ tracks: [{ handler: "vide", samples: [enc("tiny")] }], hidden: zeros(4000) }));
++        // truncated
++        const whole = standardFile(false);
++        refuse(whole.slice(0, whole.length - 30));
++        refuse(whole.slice(0, 40));
++        // samples that point outside the media data
++        const outside = mp4({ tracks: [{ handler: "vide", samples: videoSamples() }], moovFirst: true });
++        const stco = text(outside).indexOf("stco");
++        outside.set(be32(4), stco + 12); // first chunk offset -> into the ftyp box
++        refuse(outside);
++    });
++
++    it("recognises MP4 / QuickTime by the first bytes and leaves pictures to the picture path", () => {
++        expect(looksLikeIsoMedia(standardFile(true).subarray(0, 64))).toBe(true);
++        expect(looksLikeIsoMedia(new Uint8Array([...be32(8), ...enc("wide"), ...be32(100), ...enc("mdat")]))).toBe(true);
++        expect(looksLikeIsoMedia(new Uint8Array(enc("just some text, nothing else")))).toBe(false);
++        expect(sniffImageKind(standardFile(true).subarray(0, 64))).toBeNull();
++    });
++});
++
++describe("Avoq format detection by bytes", () => {
++    const head = (...parts: (number[] | string)[]): Uint8Array =>
++        new Uint8Array([...parts.flatMap((p) => (typeof p === "string" ? enc(p) : p)), ...zeros(32)]);
++
++    it.each([
++        ["Fujifilm RAF", head("FUJIFILMCCD-RAW 0201"), "raw"],
++        ["Olympus ORF (IIRO)", head("IIRO", [8, 0, 0, 0]), "raw"],
++        ["Olympus ORF (IIRS)", head("IIRS", [8, 0, 0, 0]), "raw"],
++        ["Olympus ORF (MMOR)", head("MMOR", [0, 0, 0, 8]), "raw"],
++        ["Panasonic RW2", head("II", [0x55, 0], [0x18, 0, 0, 0]), "raw"],
++        ["Sigma X3F", head("FOVb"), "raw"],
++        ["Canon CR3", head([0, 0, 0, 0x18], "ftypcrx ", [0, 0, 0, 1], "crx isom"), "raw"],
++        ["Canon CRW", head("II", [0x1a, 0, 0, 0], "HEAPCCDR"), "raw"],
++        ["TIFF / DNG / CR2 / NEF / ARW", head("II*\0"), "tiff"],
++        ["TIFF big endian", head("MM\0*"), "tiff"],
++        ["BigTIFF", head("II+\0"), "tiff"],
++        ["JPEG 2000 file", head([0, 0, 0, 0x0c], "jP  \r\n", [0x87, 0x0a]), "jp2"],
++        ["JPEG 2000 codestream", head([0xff, 0x4f, 0xff, 0x51]), "jp2"],
++        ["JPEG XR", head("II", [0xbc, 1]), "jxr"],
++        ["Photoshop", head("8BPS", [0, 1]), "psd"],
++        ["OpenEXR", head([0x76, 0x2f, 0x31, 0x01]), "exr"],
++        ["GIMP", head("gimp xcf file"), "xcf"],
++        ["HEIC", head([0, 0, 0, 0x18], "ftypheic", [0, 0, 0, 0], "mif1heic"), "heif"],
++        ["AVIF", head([0, 0, 0, 0x18], "ftypavif", [0, 0, 0, 0], "avifmif1"), "avif"],
++        ["JPEG", head([0xff, 0xd8, 0xff, 0xe1]), "jpeg"],
++    ])("%s", (_name, bytes, kind) => {
++        expect(sniffImageKind(bytes)).toBe(kind);
++    });
++
++    it("tells other video containers apart from plain files", () => {
++        expect(sniffOtherVideo(head([0x1a, 0x45, 0xdf, 0xa3]))).toBe(true); // Matroska / WebM
++        expect(sniffOtherVideo(head("RIFF", [0, 0, 0, 0], "AVI LIST"))).toBe(true);
++        expect(sniffOtherVideo(head([0x30, 0x26, 0xb2, 0x75]))).toBe(true);
++        expect(sniffOtherVideo(head("FLV", [1]))).toBe(true);
++        expect(sniffOtherVideo(head("plain text file"))).toBe(false);
++        expect(sniffOtherVideo(head("%PDF-1.7"))).toBe(false);
++    });
++
++    it("recognises SVG by name, by type and by content", () => {
++        const none = new Uint8Array(enc("hello"));
++        expect(looksLikeSvg("logo.svg", "", none)).toBe(true);
++        expect(looksLikeSvg("logo.SVGZ", "", none)).toBe(true);
++        expect(looksLikeSvg("logo", "image/svg+xml", none)).toBe(true);
++        expect(looksLikeSvg("notes.txt", "text/plain", new Uint8Array(enc('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg">')))).toBe(true);
++        expect(looksLikeSvg("notes.txt", "text/plain", new Uint8Array(enc("﻿  <SVG width='1'>").map((c) => c & 0xff)))).toBe(true);
++        expect(looksLikeSvg("notes.txt", "text/plain", none)).toBe(false);
++    });
++
++    it("gives files a neutral name and keeps only a plain extension", () => {
++        expect(neutralName("Scan 2026-12-01 at 14.30.22.PDF", "application/pdf")).toBe("file.pdf");
++        expect(neutralName("voice.ogg", "")).toBe("audio.ogg");
++        expect(neutralName("memo", "audio/mpeg")).toBe("audio");
++        expect(neutralName("README", "")).toBe("file");
++        expect(neutralName("weird.t x t", "text/plain")).toBe("file");
++    });
++});
++
++describe("Avoq upload gate", () => {
++    const file = (bytes: Uint8Array | string, name: string, type = ""): File =>
++        new File([typeof bytes === "string" ? bytes : (bytes as Uint8Array<ArrayBuffer>)], name, { type });
++    const refusal = async (f: Blob): Promise<string> => {
++        try {
++            await avoqCleanUpload(f);
++        } catch (e) {
++            if (isAvoqImageRefused(e)) return e.message;
++            throw e;
++        }
++        return "";
++    };
++
++    it("refuses SVG in messages and in plain uploads (avatars, room and space icons)", async () => {
++        const svg = '<svg xmlns="http://www.w3.org/2000/svg"><metadata>SECRET</metadata></svg>';
++        // an XML prologue and a long comment push the SVG start far past the first 64 bytes
++        const late = '<?xml version="1.0"?>\n<!-- ' + "x".repeat(600) + " -->\n" + svg;
++        expect(await refusal(file(late, "drawing.xml", "application/xml"))).toMatch(/SVG/);
++        expect(await refusal(file(svg, "avatar.svg", "image/svg+xml"))).toMatch(/SVG files carry hidden details/);
++        expect(await refusal(file(svg, "renamed.txt", "text/plain"))).toMatch(/SVG/);
++        await expect(avoqCleanPlainUpload(file(svg, "avatar.svg", "image/svg+xml"))).rejects.toSatisfy(isAvoqImageRefused);
++        await expect(avoqCleanPlainUpload(file(svg, "icon.png", "image/png"))).rejects.toSatisfy(isAvoqImageRefused);
++    });
++
++    it("cleans MP4 video and renames it, so neither the location nor the file name is sent", async () => {
++        const out = (await avoqCleanUpload(file(standardFile(true), "VID_20261130_101500.mp4", "video/mp4"))) as File;
++        expect(out.name).toBe("video.mp4");
++        expect(out.type).toBe("video/mp4");
++        expect(text(new Uint8Array(await out.arrayBuffer()))).not.toContain("SECRET");
++        // renamed to hide what it is: still a video by its bytes
++        const renamed = (await avoqCleanUpload(file(standardFile(false), "notes.dat"))) as File;
++        expect(renamed.name).toBe("video.mp4");
++        expect(text(new Uint8Array(await renamed.arrayBuffer()))).not.toContain("SECRET");
++        const audio = (await avoqCleanUpload(file(mp4({ tracks: [{ handler: "soun", samples: audioSamples() }] }), "memo.m4a", "audio/mp4"))) as File;
++        expect(audio.name).toBe("audio.m4a");
++    });
++
++    it("refuses video that cannot be cleaned", async () => {
++        expect(await refusal(file(mp4({ tracks: [{ handler: "vide", samples: videoSamples() }], fragmented: true }), "clip.mp4", "video/mp4"))).toMatch(
++            /cannot be removed from this kind of video/,
++        );
++        expect(await refusal(file(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...zeros(60)]), "clip.webm", "video/webm"))).toMatch(/video/);
++        expect(await refusal(file(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...zeros(60)]), "clip.bin"))).toMatch(/video/);
++        expect(await refusal(file("no known container", "clip.xyz", "video/x-unknown"))).toMatch(/video/);
++    });
++
++    it("refuses camera RAW and other undecodable pictures whatever they are called", async () => {
++        const raf = new Uint8Array([...enc("FUJIFILMCCD-RAW 0201"), ...zeros(100)]);
++        expect(await refusal(file(raf, "DSCF0001.RAF"))).toMatch(/cannot clean the photo/);
++        expect(await refusal(file(raf, "notes.dat", "application/octet-stream"))).toMatch(/cannot clean the photo/);
++        expect(await refusal(file(new Uint8Array([...enc("8BPS"), ...zeros(100)]), "x.bin"))).toMatch(/photo/);
++        expect(await refusal(file(new Uint8Array([0xff, 0x4f, 0xff, 0x51, ...zeros(100)]), "x.bin"))).toMatch(/photo/);
++    });
++
++    it("passes what is neither a picture nor a video under a neutral name, and leaves encrypted blobs alone", async () => {
++        const pdf = file("%PDF-1.7 text", "sample_document_01.pdf", "application/pdf");
++        const out = (await avoqCleanUpload(pdf)) as File;
++        expect(out.name).toBe("file.pdf");
++        expect(out.type).toBe("application/pdf");
++        expect(await out.text()).toBe("%PDF-1.7 text");
++        expect(((await avoqCleanPlainUpload(pdf)) as File).name).toBe("file.pdf");
++        const memo = (await avoqCleanUpload(file("ID3 not cleaned", "Recording_20261201_143022.mp3", "audio/mpeg"))) as File;
++        expect(memo.name).toBe("audio.mp3");
++        const encrypted = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3])]); // typeless, nameless ciphertext that happens to start like a JPEG
++        expect(await avoqCleanPlainUpload(encrypted)).toBe(encrypted);
++        expect(await avoqCleanPlainUpload("a string body")).toBe("a string body");
++    });
++});
 diff --git a/apps/web/src/utils/avoqVanity.ts b/apps/web/src/utils/avoqVanity.ts
 new file mode 100644
 index 0000000..b2a21cb
@@ -489,6 +1347,374 @@ index 0000000..b2a21cb
 +    for (const ch of rest) digits += KEYPAD[ch] ?? ch;
 +    return `+696 ${digits.slice(0, 4)}${digits.length > 4 ? " " + digits.slice(4) : ""}`;
 +}
+diff --git a/apps/web/src/utils/avoqVideoMetadata.ts b/apps/web/src/utils/avoqVideoMetadata.ts
+new file mode 100644
+index 0000000..64b95c9
+--- /dev/null
++++ b/apps/web/src/utils/avoqVideoMetadata.ts
+@@ -0,0 +1,335 @@
++/*
++ * SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Commercial
++ * Avoq modification of Element Web, 2026. Please see LICENSE files in the repository root for full details.
++ *
++ * Avoq: no video or audio file in an MP4 / QuickTime container leaves the browser with its metadata.
++ *
++ * Phones write the place of recording into these files (QuickTime "location.ISO6709", "©xyz", XMP), together with the
++ * device, the software and the time, and action cameras and drones add whole data tracks (GPS telemetry, subtitles
++ * with coordinates). The file is cleaned in place, without re-encoding and without moving a single sample:
++ *
++ *   - every box that is not needed to play the pictures and the sound is turned into an empty "free" box of the same
++ *     size and its content is overwritten with zeros (udta, meta, uuid/XMP, and anything unknown);
++ *   - every track that is not video or sound is removed the same way, with its references;
++ *   - every byte of the media data that no remaining video or sound sample uses is overwritten with zeros, so the
++ *     samples of removed tracks and anything a device hid between the samples are gone as well;
++ *   - creation and modification times, handler names and encoder names are zeroed.
++ *
++ * Offsets never change, so the sample tables stay valid. What cannot be checked this way (fragmented files, samples
++ * stored outside the file, a truncated or unusual structure) is refused by throwing `AvoqMediaRefused`.
++ */
++
++export class AvoqMediaRefused extends Error {
++    public constructor(reason: string) {
++        super(reason);
++        this.name = "AvoqMediaRefused";
++    }
++}
++
++export interface AvoqCleanMedia {
++    /** The cleaned file (the input buffer, modified in place). */
++    data: Uint8Array;
++    /** "video" when a video track is kept, else "audio". */
++    kind: "video" | "audio";
++    /** True for a QuickTime (.mov) file, false for MP4 and its relatives. */
++    quickTime: boolean;
++}
++
++interface Box {
++    type: string;
++    /** offset of the box header */
++    start: number;
++    /** offset of the first payload byte */
++    body: number;
++    /** offset just past the box */
++    end: number;
++}
++
++const TOP_LEVEL_KEEP = new Set(["ftyp", "moov", "mdat"]);
++const MOOV_KEEP = new Set(["mvhd", "trak"]);
++const TRAK_KEEP = new Set(["tkhd", "mdia", "edts", "tapt"]);
++const MDIA_KEEP = new Set(["mdhd", "hdlr", "minf", "elng"]);
++const MINF_KEEP = new Set(["vmhd", "smhd", "dinf", "stbl", "hdlr"]);
++const STBL_KEEP = new Set(["stsd", "stts", "ctts", "cslg", "stsc", "stsz", "stz2", "stco", "co64", "stss", "stsh", "sdtp", "sbgp", "sgpd", "stps"]);
++
++/** Boxes that only ever pad: their content is zeroed too. */
++const PADDING = new Set(["free", "skip", "wide"]);
++
++const u32 = (b: Uint8Array, i: number): number => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
++const fourcc = (b: Uint8Array, i: number): string => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
++
++function u64(b: Uint8Array, i: number): number {
++    const hi = u32(b, i);
++    if (hi > 0x1fffff) throw new AvoqMediaRefused("offset beyond what can be checked");
++    return hi * 0x100000000 + u32(b, i + 4);
++}
++
++function boxes(b: Uint8Array, from: number, to: number): Box[] {
++    const out: Box[] = [];
++    let p = from;
++    while (p < to) {
++        if (p + 8 > to) throw new AvoqMediaRefused("truncated box header");
++        let size = u32(b, p);
++        const type = fourcc(b, p + 4);
++        let body = p + 8;
++        if (size === 1) {
++            if (p + 16 > to) throw new AvoqMediaRefused("truncated box header");
++            size = u64(b, p + 8);
++            body = p + 16;
++        } else if (size === 0) {
++            size = to - p; // "to the end of the file", allowed for the last box
++        }
++        if (size < body - p || p + size > to) throw new AvoqMediaRefused(`box "${type}" does not fit its parent`);
++        out.push({ type, start: p, body, end: p + size });
++        p += size;
++    }
++    return out;
++}
++
++/** Turns a box into padding of the same size: type "free", content zeros. */
++function blank(b: Uint8Array, box: Box): void {
++    b[box.start + 4] = 0x66; // f
++    b[box.start + 5] = 0x72; // r
++    b[box.start + 6] = 0x65; // e
++    b[box.start + 7] = 0x65; // e
++    b.fill(0, box.body, box.end);
++}
++
++/** Keeps the listed children, blanks every other one (padding boxes are zeroed as well). Returns the kept ones. */
++function keepOnly(b: Uint8Array, parent: Box, keep: Set<string>): Box[] {
++    const kept: Box[] = [];
++    for (const child of boxes(b, parent.body, parent.end)) {
++        if (keep.has(child.type)) kept.push(child);
++        else blank(b, child);
++    }
++    return kept;
++}
++
++const one = (list: Box[], type: string): Box | undefined => list.find((x) => x.type === type);
++
++/** Creation and modification time of mvhd / tkhd / mdhd: 4 + 4 bytes in version 0, 8 + 8 in version 1. */
++function zeroTimes(b: Uint8Array, box: Box): void {
++    if (box.body + 4 > box.end) throw new AvoqMediaRefused(`"${box.type}" too short`);
++    const len = b[box.body] === 1 ? 16 : 8;
++    if (box.body + 4 + len > box.end) throw new AvoqMediaRefused(`"${box.type}" too short`);
++    b.fill(0, box.body + 4, box.body + 4 + len);
++}
++
++type Range = [number, number];
++
++/** Byte ranges of every sample of a track, from its chunk offsets, samples per chunk and sample sizes. */
++function sampleRanges(b: Uint8Array, stbl: Box[], sound: boolean): Range[] {
++    const stsc = one(stbl, "stsc");
++    const stsz = one(stbl, "stsz") ?? one(stbl, "stz2");
++    const stco = one(stbl, "stco");
++    const co64 = one(stbl, "co64");
++    const offsets = stco ?? co64;
++    if (!stsc || !stsz || !offsets) throw new AvoqMediaRefused("sample tables missing");
++
++    const need = (box: Box, n: number): void => {
++        if (box.body + n > box.end) throw new AvoqMediaRefused(`"${box.type}" too short`);
++    };
++
++    // sample sizes
++    let sampleCount: number;
++    let sizeOf: (i: number) => number;
++    if (stsz.type === "stsz") {
++        need(stsz, 12);
++        const fixed = u32(b, stsz.body + 4);
++        sampleCount = u32(b, stsz.body + 8);
++        if (fixed !== 0) {
++            // QuickTime sound with a "sample size" of 1 counts sample frames, not bytes (PCM, ADPCM): the real size
++            // depends on the sound description version, so the extent of the samples cannot be checked here
++            if (sound && fixed === 1) throw new AvoqMediaRefused("sound stored in a way that cannot be checked");
++            sizeOf = () => fixed;
++        } else {
++            need(stsz, 12 + sampleCount * 4);
++            sizeOf = (i) => u32(b, stsz.body + 12 + i * 4);
++        }
++    } else {
++        need(stsz, 12);
++        const field = b[stsz.body + 7];
++        sampleCount = u32(b, stsz.body + 8);
++        if (field !== 4 && field !== 8 && field !== 16) throw new AvoqMediaRefused("unknown sample size field");
++        need(stsz, 12 + Math.ceil((sampleCount * field) / 8));
++        sizeOf = (i) => {
++            const at = stsz.body + 12;
++            if (field === 16) return (b[at + i * 2] << 8) | b[at + i * 2 + 1];
++            if (field === 8) return b[at + i];
++            const byte = b[at + (i >> 1)];
++            return i % 2 === 0 ? byte >> 4 : byte & 0x0f;
++        };
++    }
++
++    // chunk offsets
++    need(offsets, 8);
++    const chunkCount = u32(b, offsets.body + 4);
++    need(offsets, 8 + chunkCount * (co64 && !stco ? 8 : 4));
++    const chunkOffset = (i: number): number => (stco ? u32(b, stco.body + 8 + i * 4) : u64(b, offsets.body + 8 + i * 8));
++
++    // samples per chunk: runs of (first chunk, samples per chunk, description)
++    need(stsc, 8);
++    const runs = u32(b, stsc.body + 4);
++    need(stsc, 8 + runs * 12);
++    if (chunkCount > 0 && sampleCount > 0 && runs === 0) throw new AvoqMediaRefused("sample tables do not match");
++
++    const ranges: Range[] = [];
++    let sample = 0;
++    for (let r = 0; r < runs; r++) {
++        const first = u32(b, stsc.body + 8 + r * 12);
++        const perChunk = u32(b, stsc.body + 12 + r * 12);
++        const next = r + 1 < runs ? u32(b, stsc.body + 8 + (r + 1) * 12) : chunkCount + 1;
++        if (first < 1 || next < first || next > chunkCount + 1) throw new AvoqMediaRefused("sample tables do not match");
++        for (let chunk = first; chunk < next; chunk++) {
++            let size = 0;
++            for (let k = 0; k < perChunk; k++) {
++                if (sample >= sampleCount) throw new AvoqMediaRefused("sample tables do not match");
++                size += sizeOf(sample++);
++            }
++            const start = chunkOffset(chunk - 1);
++            if (size > 0) ranges.push([start, start + size]);
++        }
++    }
++    if (sample !== sampleCount) throw new AvoqMediaRefused("sample tables do not match");
++    return ranges;
++}
++
++/** Every sample entry must read its data from this file: no reference to another file or URL. */
++function requireSelfContained(b: Uint8Array, minf: Box[]): void {
++    const dinf = one(minf, "dinf");
++    if (!dinf) return;
++    const dref = one(boxes(b, dinf.body, dinf.end), "dref");
++    if (!dref) return;
++    if (dref.body + 8 > dref.end) throw new AvoqMediaRefused('"dref" too short');
++    for (const entry of boxes(b, dref.body + 8, dref.end)) {
++        const selfContained = entry.body + 4 <= entry.end && (b[entry.body + 3] & 1) === 1;
++        if (!selfContained) throw new AvoqMediaRefused("media stored outside the file");
++        b.fill(0, entry.body + 4, entry.end); // nothing but the flag stays
++    }
++}
++
++/** Encoder name of a video sample entry (32 bytes) and anything metadata-like inside the entries. */
++function cleanSampleEntries(b: Uint8Array, stsd: Box, video: boolean): void {
++    if (stsd.body + 8 > stsd.end) throw new AvoqMediaRefused('"stsd" too short');
++    for (const entry of boxes(b, stsd.body + 8, stsd.end)) {
++        if (!video) continue;
++        // 8 bytes sample entry + 70 bytes of video fields; the encoder name is the 32 bytes from offset 42 of those
++        const fields = entry.body + 8;
++        if (fields + 70 > entry.end) continue;
++        b.fill(0, fields + 34, fields + 34 + 32);
++        for (const child of boxes(b, fields + 70, entry.end)) {
++            if (child.type === "uuid" || child.type === "udta" || child.type === "meta" || PADDING.has(child.type)) blank(b, child);
++        }
++    }
++}
++
++function mergeRanges(ranges: Range[]): Range[] {
++    ranges.sort((x, y) => x[0] - y[0]);
++    const out: Range[] = [];
++    for (const r of ranges) {
++        const last = out[out.length - 1];
++        if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
++        else out.push([r[0], r[1]]);
++    }
++    return out;
++}
++
++/**
++ * True when the first bytes look like an MP4 / QuickTime file (video or audio, not a HEIF/AVIF picture): an "ftyp"
++ * box, or a QuickTime file that starts straight with one of its top-level boxes.
++ */
++export function looksLikeIsoMedia(head: Uint8Array): boolean {
++    if (head.length < 12) return false;
++    const type = fourcc(head, 4);
++    if (type === "ftyp") return true;
++    const size = u32(head, 0);
++    return (type === "moov" || type === "mdat" || type === "wide" || type === "pnot" || type === "skip") && (size === 1 || size >= 8);
++}
++
++/**
++ * Cleans an MP4 / QuickTime file in place. Throws `AvoqMediaRefused` when the file cannot be cleaned with certainty.
++ */
++export function cleanIsoMedia(b: Uint8Array): AvoqCleanMedia {
++    const top = boxes(b, 0, b.length);
++    if (top.some((x) => x.type === "moof" || x.type === "styp" || x.type === "sidx")) throw new AvoqMediaRefused("fragmented file");
++    const moovBoxes = top.filter((x) => x.type === "moov");
++    const mdats = top.filter((x) => x.type === "mdat");
++    if (moovBoxes.length !== 1 || mdats.length === 0) throw new AvoqMediaRefused("not a complete MP4 / QuickTime file");
++    const ftyp = one(top, "ftyp");
++    const quickTime = !ftyp || (ftyp.body + 4 <= ftyp.end && fourcc(b, ftyp.body) === "qt  ");
++
++    for (const x of top) if (!TOP_LEVEL_KEEP.has(x.type)) blank(b, x);
++
++    const moov = keepOnly(b, moovBoxes[0], MOOV_KEEP);
++    const mvhd = one(moov, "mvhd");
++    if (!mvhd) throw new AvoqMediaRefused('"mvhd" missing');
++    zeroTimes(b, mvhd);
++
++    const used: Range[] = [];
++    let hasVideo = false;
++    let hasAudio = false;
++    for (const trak of moov.filter((x) => x.type === "trak")) {
++        const children = boxes(b, trak.body, trak.end);
++        const mdiaBox = one(children, "mdia");
++        const mdia = mdiaBox ? boxes(b, mdiaBox.body, mdiaBox.end) : [];
++        const hdlr = one(mdia, "hdlr");
++        const handler = hdlr && hdlr.body + 12 <= hdlr.end ? fourcc(b, hdlr.body + 8) : "";
++        if (handler !== "vide" && handler !== "soun") {
++            // data, subtitle, timecode and metadata tracks: the track goes, its samples are zeroed below
++            blank(b, trak);
++            continue;
++        }
++        const video = handler === "vide";
++        hasVideo ||= video;
++        hasAudio ||= !video;
++
++        const keptTrak = keepOnly(b, trak, TRAK_KEEP);
++        const tkhd = one(keptTrak, "tkhd");
++        if (!tkhd) throw new AvoqMediaRefused('"tkhd" missing');
++        zeroTimes(b, tkhd);
++
++        const keptMdia = keepOnly(b, mdiaBox!, MDIA_KEEP);
++        const mdhd = one(keptMdia, "mdhd");
++        const minfBox = one(keptMdia, "minf");
++        if (!mdhd || !minfBox) throw new AvoqMediaRefused("track without media information");
++        zeroTimes(b, mdhd);
++        // handler name ("Core Media Video", a camera or an app name): zeros after the 24 fixed bytes
++        const keptHdlr = one(keptMdia, "hdlr")!;
++        if (keptHdlr.body + 24 <= keptHdlr.end) b.fill(0, keptHdlr.body + 24, keptHdlr.end);
++
++        const minf = keepOnly(b, minfBox, MINF_KEEP);
++        const minfHdlr = one(minf, "hdlr");
++        if (minfHdlr && minfHdlr.body + 24 <= minfHdlr.end) b.fill(0, minfHdlr.body + 24, minfHdlr.end);
++        requireSelfContained(b, minf);
++        const stblBox = one(minf, "stbl");
++        if (!stblBox) throw new AvoqMediaRefused("track without sample tables");
++        const stbl = keepOnly(b, stblBox, STBL_KEEP);
++        const stsd = one(stbl, "stsd");
++        if (!stsd) throw new AvoqMediaRefused('"stsd" missing');
++        cleanSampleEntries(b, stsd, video);
++        for (const r of sampleRanges(b, stbl, !video)) used.push(r);
++    }
++    if (!hasVideo && !hasAudio) throw new AvoqMediaRefused("no video or sound track");
++
++    // media data: only the bytes of the kept samples stay
++    const ranges = mergeRanges(used);
++    for (const [start, end] of ranges) {
++        if (!mdats.some((m) => start >= m.body && end <= m.end)) throw new AvoqMediaRefused("samples outside the media data");
++    }
++    // a file whose pictures and sound are a small part of its media data is not what the tables describe: if the
++    // tables were misread, zeroing the rest would damage it without a word
++    const kept = ranges.reduce((n, [start, end]) => n + (end - start), 0);
++    const total = mdats.reduce((n, m) => n + (m.end - m.body), 0);
++    if (kept * 2 < total) throw new AvoqMediaRefused("most of the media data belongs to no video or sound sample");
++    for (const m of mdats) {
++        let p = m.body;
++        for (const [start, end] of ranges) {
++            if (end <= m.body || start >= m.end) continue;
++            if (start > p) b.fill(0, p, start);
++            p = Math.max(p, end);
++        }
++        if (p < m.end) b.fill(0, p, m.end);
++    }
++
++    return { data: b, kind: hasVideo ? "video" : "audio", quickTime };
++}
+diff --git a/apps/web/src/utils/createMatrixClient.ts b/apps/web/src/utils/createMatrixClient.ts
+index c5bb567..1ee8109 100644
+--- a/apps/web/src/utils/createMatrixClient.ts
++++ b/apps/web/src/utils/createMatrixClient.ts
+@@ -27,6 +27,7 @@ import IdentityAuthClient from "../IdentityAuthClient";
+ import { _t } from "../languageHandler";
+ import { formatList } from "./FormattingUtils";
+ import { persistTokens } from "./tokens/tokens.ts";
++import { avoqCleanPlainUpload } from "./avoqImageMetadata";
+ 
+ const localStorage = window.localStorage;
+ 
+@@ -187,8 +188,13 @@ export function createMatrixClient(opts: ICreateClientOpts): MatrixClient {
+         storeOpts.store = new MemoryStore({ localStorage });
+     }
+ 
+-    return createClient({
++    const client = createClient({
+         ...storeOpts,
+         ...opts,
+     });
++    // Avoq: plaintext image uploads (avatars, room and space icons) lose their metadata like message photos do
++    const upload = client.uploadContent.bind(client);
++    client.uploadContent = (async (file, uploadOpts) =>
++        upload((await avoqCleanPlainUpload(file)) as typeof file, uploadOpts)) as typeof client.uploadContent;
++    return client;
+ }
 diff --git a/apps/web/src/vector/index.html b/apps/web/src/vector/index.html
 index 15dfcc7..ec44241 100644
 --- a/apps/web/src/vector/index.html

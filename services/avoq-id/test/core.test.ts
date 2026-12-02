@@ -215,7 +215,7 @@ test("beta: caps per day and per wave, invites bypass and are consumed", () => {
   assert.equal(signupsToday(), 1);
   assert.equal(admit().ok, false, "daily cap reached");
   const [code] = createInvites(1, 1, "test");
-  assert.match(code, /^AVOQ-[0-9A-F]{8}$/);
+  assert.match(code, /^AVOQ-[0-9A-F]{16}$/);
   const a2 = admit(code.toLowerCase()); assert.equal(a2.ok, true, "invite bypasses the cap, case-insensitive");
   recordSignup(mkUser(), (a2 as { invite: string }).invite);
   assert.equal(admit(code).ok, false, "single-use invite consumed");

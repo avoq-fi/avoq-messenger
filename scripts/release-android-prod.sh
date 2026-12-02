@@ -19,6 +19,12 @@ export AVOQ_SERVER_NAME="${AVOQ_SERVER_NAME:-avoq.fi}"
 export AVOQ_BASE_URL="${AVOQ_BASE_URL:-https://matrix.avoq.fi}"
 export AVOQ_ID_URL="${AVOQ_ID_URL:-https://696.avoq.fi}"
 export AVOQ_BETA="${AVOQ_BETA:-1}"
+# Every release needs a higher versionCode than the APK already published (upstream 26.11.1 = release number 1)
+case "${AVOQ_VERSION_RELEASE:-}" in
+  [2-9]|[1-9][0-9]) export AVOQ_VERSION_RELEASE ;;
+  *) echo "refusing: set AVOQ_VERSION_RELEASE (2..99) above the published release number" >&2; exit 1 ;;
+esac
+export AVOQ_PUSH_URL="${AVOQ_PUSH_URL:-https://push.avoq.fi}"
 for u in "$AVOQ_BASE_URL" "$AVOQ_ID_URL"; do
   case "$u" in https://*) ;; *) echo "refusing: $u is not https" >&2; exit 1 ;; esac
   case "$u" in *localhost*|*127.0.0.1*|*10.0.2.2*) echo "refusing: $u is local" >&2; exit 1 ;; esac
@@ -51,6 +57,8 @@ echo "== build and sign" | tee -a "$LOG"
 grep -E "signed:|certificate SHA-256" "$LOG" | tail -4
 
 echo "== release check" | tee -a "$LOG"
+[ -f "$ROOT/.local/build-env.sh" ] && . "$ROOT/.local/build-env.sh"
+BT_CHECK="$(ls -d "${ANDROID_HOME:?set ANDROID_HOME}"/build-tools/* | sort -V | tail -1)"
 FAIL=0
 for apk in "$OUT/avoq-arm64-v8a.apk" "$OUT/avoq-universal.apk"; do
   if [ -n "$VERIFY" ]; then
@@ -63,6 +71,16 @@ for apk in "$OUT/avoq-arm64-v8a.apk" "$OUT/avoq-universal.apk"; do
   if ! unzip -p "$apk" 'classes*.dex' | LC_ALL=C grep -aq "$(echo "$AVOQ_BASE_URL" | sed 's|https://||')"; then
     echo "BLOCK: $apk does not contain $AVOQ_BASE_URL" | tee -a "$LOG"; FAIL=1
   fi
+  # push only through our own server: the gateway is in, the third-party UnifiedPush gateway is not
+  if ! unzip -p "$apk" 'classes*.dex' | LC_ALL=C grep -aq "$(echo "$AVOQ_PUSH_URL" | sed 's|https://||')/_matrix/push/v1/notify"; then
+    echo "BLOCK: $apk does not contain the push gateway $AVOQ_PUSH_URL" | tee -a "$LOG"; FAIL=1
+  fi
+  if unzip -p "$apk" 'classes*.dex' | LC_ALL=C grep -aq "matrix.gateway.unifiedpush.org"; then
+    echo "BLOCK: $apk still names matrix.gateway.unifiedpush.org" | tee -a "$LOG"; FAIL=1
+  fi
+  # the version must be the one asked for
+  vn="$("$BT_CHECK/aapt2" dump badging "$apk" 2>/dev/null | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)"
+  case "$vn" in *".$AVOQ_VERSION_RELEASE") ;; *) echo "BLOCK: $apk has version $vn, expected release $AVOQ_VERSION_RELEASE" | tee -a "$LOG"; FAIL=1 ;; esac
 done
 [ "$FAIL" = 0 ] || { echo "RELEASE STOPPED: fix the blocking findings above (log: $LOG)" >&2; exit 1; }
 

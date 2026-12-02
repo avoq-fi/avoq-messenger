@@ -43,9 +43,20 @@ export class InviteError extends Error {
   }
 }
 
+/**
+ * A cap from the environment: empty or unset means 0 (no cap), anything else must be a whole number of 0 or more.
+ * A typo ("5oo", "1e3x") stops the service at start instead of silently switching the waiting room off.
+ */
+export function parseCap(name: string, raw: string | undefined): number {
+  const v = (raw ?? "").trim();
+  if (v === "") return 0;
+  if (!/^\d{1,9}$/.test(v)) throw new Error(`${name} must be a whole number of 0 or more, got "${v}"`);
+  return Number(v);
+}
+
 export const beta = {
-  capPerDay: Number(process.env.BETA_SIGNUP_CAP_PER_DAY ?? "0"),
-  maxAccounts: Number(process.env.BETA_MAX_ACCOUNTS ?? "0"),
+  capPerDay: parseCap("BETA_SIGNUP_CAP_PER_DAY", process.env.BETA_SIGNUP_CAP_PER_DAY),
+  maxAccounts: parseCap("BETA_MAX_ACCOUNTS", process.env.BETA_MAX_ACCOUNTS),
 };
 
 function today(): string {
@@ -67,12 +78,86 @@ export function inviteValid(code: string | undefined): string | null {
   return r && r.uses_left > 0 ? c : null;
 }
 
+/** A cap is set: the sign-in forms carry the invite field. */
+export function inviteEnabled(): boolean {
+  return beta.capPerDay > 0 || beta.maxAccounts > 0;
+}
+
+/** No open seat right now (wave full or today's quota used): a new account needs an invite, existing accounts still sign in. */
+export function waveClosed(): boolean {
+  return (beta.maxAccounts > 0 && totalAccounts() >= beta.maxAccounts) || (beta.capPerDay > 0 && signupsToday() >= beta.capPerDay);
+}
+
+export const INVALID_INVITE = "That invite code is not valid or has been used up.";
+
+// ---------------------------------------------------------------- wrong invite codes: their own limit
+// The start forms answer "valid or not" before any Telegram or SMS step, so wrong codes are counted on their own, per
+// address, apart from the general limits of those routes. Only failures count, and only wrong codes are ever refused
+// by this limit: a valid code always passes, so people behind a shared address (mobile carrier NAT, Tor exits) are
+// never locked out by someone else's guesses. Generated codes carry 64 random bits, which no address can guess.
+export const INVITE_FAILS = { perIp: 5, windowSeconds: 3600 };
+export const TOO_MANY_INVITE_FAILURES = "Too many invalid invite codes. Please wait an hour and try again, or leave the field empty if you already have an account.";
+const inviteFails = new Map<string, { count: number; resetAt: number }>();
+setInterval(() => {
+  const t = Date.now();
+  for (const [k, v] of inviteFails) if (v.resetAt < t) inviteFails.delete(k);
+}, 60_000).unref();
+
+function failKeys(ip: string | undefined): [string, number][] {
+  return [[`ip:${ip ?? "unknown"}`, INVITE_FAILS.perIp]];
+}
+
+export function inviteFailuresExceeded(ip: string | undefined): boolean {
+  const t = Date.now();
+  return failKeys(ip).some(([k, max]) => {
+    const h = inviteFails.get(k);
+    return !!h && h.resetAt >= t && h.count >= max;
+  });
+}
+
+export function noteInviteFailure(ip: string | undefined): void {
+  const t = Date.now();
+  for (const [k] of failKeys(ip)) {
+    const h = inviteFails.get(k);
+    if (!h || h.resetAt < t) inviteFails.set(k, { count: 1, resetAt: t + INVITE_FAILS.windowSeconds * 1000 });
+    else h.count++;
+  }
+}
+
+/** Test helper. */
+export function resetInviteFailures(): void {
+  inviteFails.clear();
+}
+
+export const INVALID_INVITE_AT_START = "That invite code is not valid or has been used up. Leave the field empty if you already have an account.";
+
+/**
+ * Checked when a sign-in starts, before any code is sent: an empty field always passes (existing accounts never need a
+ * code, and new ones are decided by `admit` after the code), a typed code must exist and have uses left.
+ */
+export function inviteStartError(code: string | undefined): string | null {
+  if (!code || !code.trim()) return null;
+  return inviteValid(code) ? null : INVALID_INVITE_AT_START;
+}
+
+/**
+ * `inviteStartError` with the wrong-code limit of the caller's address: used by the start routes. A valid code always
+ * passes; a wrong one is counted, and past the limit the answer no longer says whether a code exists.
+ */
+export function inviteStartCheck(code: string | undefined, ip: string | undefined): string | null {
+  if (!code || !code.trim()) return null;
+  if (!inviteStartError(code)) return null;
+  if (inviteFailuresExceeded(ip)) return TOO_MANY_INVITE_FAILURES;
+  noteInviteFailure(ip);
+  return INVALID_INVITE_AT_START;
+}
+
 export type Admission = { ok: true; invite: string | null } | { ok: false; reason: string };
 
 /** Decide before an account is created. Pure read: nothing is consumed until `recordSignup`. */
 export function admit(inviteCode?: string): Admission {
   const invite = inviteValid(inviteCode);
-  if (inviteCode && !invite) return { ok: false, reason: "That invite code is not valid or has been used up." };
+  if (inviteCode && !invite) return { ok: false, reason: INVALID_INVITE };
   if (invite) return { ok: true, invite };
   if (beta.maxAccounts > 0 && totalAccounts() >= beta.maxAccounts) {
     return { ok: false, reason: "The current beta wave is full. Follow the project channels for the next wave, or use an invite code." };
@@ -85,16 +170,52 @@ export function admit(inviteCode?: string): Admission {
 
 /** Consumes one use of the invite (if any) and counts the account toward today's quota. */
 export function recordSignup(userId: string, invite: string | null): void {
-  if (invite) db.prepare("UPDATE beta_invites SET uses_left = uses_left - 1, used = used + 1 WHERE code = ? AND uses_left > 0").run(invite);
+  if (invite) {
+    const taken = db.prepare("UPDATE beta_invites SET uses_left = uses_left - 1, used = used + 1 WHERE code = ? AND uses_left > 0").run(invite).changes;
+    if (taken !== 1) throw new InviteError(INVALID_INVITE);
+  }
   // only the fact that an invite was used (it keeps the account out of today's open quota), never which one
   db.prepare("INSERT OR IGNORE INTO beta_signups (user_id, day, invite) VALUES (?, ?, ?)").run(userId, today(), invite ? "invite" : null);
+}
+
+export type SignUp = { ok: true; userId: string } | { ok: false; reason: string };
+
+/**
+ * Admission, the invite use and the new account in one write transaction: the use is taken with a guarded UPDATE and
+ * must change exactly one row, so two sign-ups racing for the last use of a code (two requests, or two processes on
+ * the same database during a deploy) can never both get in. `create` makes the account and links its identity; it
+ * runs only once the seat is certain, and everything rolls back if it throws.
+ */
+export function signUp(inviteCode: string | undefined, create: () => string): SignUp {
+  return db.transaction((): SignUp => {
+    const a = admit(inviteCode);
+    if (!a.ok) return a;
+    if (a.invite) {
+      const taken = db.prepare("UPDATE beta_invites SET uses_left = uses_left - 1, used = used + 1 WHERE code = ? AND uses_left > 0").run(a.invite).changes;
+      if (taken !== 1) return { ok: false, reason: INVALID_INVITE };
+    }
+    const userId = create();
+    db.prepare("INSERT OR IGNORE INTO beta_signups (user_id, day, invite) VALUES (?, ?, ?)").run(userId, today(), a.invite ? "invite" : null);
+    return { ok: true, userId };
+  }).immediate();
+}
+
+/** `signUp` for a request: a typed wrong code counts against the caller's wrong-code limit. */
+export function signUpFrom(ip: string | undefined, inviteCode: string | undefined, create: () => string): SignUp {
+  const typed = !!inviteCode && inviteCode.trim() !== "";
+  // a valid code always goes on to the seat check; only a wrong one meets the limit
+  if (typed && !inviteValid(inviteCode) && inviteFailuresExceeded(ip)) return { ok: false, reason: TOO_MANY_INVITE_FAILURES };
+  const r = signUp(typed ? inviteCode : undefined, create);
+  if (!r.ok && typed && r.reason === INVALID_INVITE) noteInviteFailure(ip);
+  return r;
 }
 
 export function createInvites(count: number, uses: number, note = ""): string[] {
   const codes: string[] = [];
   const ins = db.prepare("INSERT INTO beta_invites (code, uses_left, note, created_at) VALUES (?, ?, ?, ?)");
   for (let i = 0; i < count; i++) {
-    const code = `AVOQ-${randomBytes(4).toString("hex").toUpperCase()}`;
+    // 64 random bits: not guessable from any number of addresses
+    const code = `AVOQ-${randomBytes(8).toString("hex").toUpperCase()}`;
     ins.run(code, uses, note, now());
     codes.push(code);
   }

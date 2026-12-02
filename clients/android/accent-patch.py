@@ -301,3 +301,11 @@ private fun accentIdFor(color: androidx.compose.ui.graphics.Color?): String? = w
     (src / pres).write_text(s)
 
 print("accent patch applied")
+
+# The presenter takes the enterprise service for the accent; its unit test builds the presenter too (fixed 2026-12-01:
+# the test did not compile since the accent patch)
+edit("features/preferences/impl/src/test/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootPresenterTest.kt", [
+    ("    ) = PreferencesRootPresenter(\n        matrixClient = matrixClient,\n",
+     "    ) = PreferencesRootPresenter(\n        matrixClient = matrixClient,\n"
+     "        enterpriseService = io.element.android.features.enterprise.test.FakeEnterpriseService(), // Avoq: accent\n"),
+])

@@ -3,6 +3,7 @@ import { config, numbersLive } from "../config.js";
 import { loginPage } from "../views.js";
 import { smsAvailable } from "../auth/sms.js";
 import { telegramLoginEnabled } from "../auth/telegramLogin.js";
+import { waveClosed } from "../beta.js";
 import type { LoginTab } from "../views.js";
 
 /** The sign-in methods this server can actually deliver; the page shows only those. */
@@ -23,7 +24,9 @@ export function loginTab(req: Request): LoginTab {
 
 /** loginPage with this server's methods and chain filled in. */
 export function renderLogin(opts: Omit<Parameters<typeof loginPage>[0], "chainId" | "methods">): string {
-  return loginPage({ ...opts, chainId: config.chain.chainId, methods: loginMethods() });
+  // while no seat is open the invite field moves to the top of the start form, before the Telegram step
+  const inviteRequired = opts.inviteRequired ?? (opts.showInvite ? waveClosed() : false);
+  return loginPage({ ...opts, inviteRequired, chainId: config.chain.chainId, methods: loginMethods() });
 }
 
 /** The code boxes post with Accept: application/json and animate the answer; the plain form gets HTML. */

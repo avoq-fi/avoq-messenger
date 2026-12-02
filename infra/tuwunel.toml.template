@@ -77,3 +77,5 @@ userid_claims = ["sub"]
 trusted = true
 unique_id_fallbacks = false
 default = true
+# every sign-in is confirmed again at Avoq ID, never taken from a browser session (Avoq ID enforces the same on its side)
+extra_authorization_parameters = { prompt = "login" }

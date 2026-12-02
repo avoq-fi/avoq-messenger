@@ -5,6 +5,8 @@
 #   2. appconfig/.../ApplicationConfig.kt      product names shown in strings
 #   3. features/enterprise/impl-foss/.../DefaultEnterpriseService.kt   only the Avoq homeserver is allowed
 #   4. appicon/element                          Avoq adaptive icon (background colour, foreground, monochrome, legacy PNGs)
+#   5. security-patch.py                        FLAG_SECURE, incognito keyboard, private notifications, photo metadata, push gateway
+#      (with the whole Kotlin files in kotlin/)   duress PIN and panic wipe, notifications without content, clean video
 # Usage: AVOQ_SERVER_NAME=localhost AVOQ_BASE_URL=http://localhost:8008 AVOQ_ID_URL=http://localhost:4100 clients/android/apply-avoq.sh
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -131,7 +133,8 @@ allow = (f'override fun accountProviderAllowList(): List<AccountProvider> = list
 s = re.sub(r'override fun accountProviderAllowList\(\): List<AccountProvider> = (emptyList\(\)|listOf\([\s\S]*?\n    \))', allow, s, count=1)
 s = s.replace('override fun canConnectToAnyAccountProvider(): Boolean = true', 'override fun canConnectToAnyAccountProvider(): Boolean = false')
 # Avoq accent (brand) colour in both themes, through the same hooks Element Pro uses
-s = s.replace('import io.element.android.compound.colors.SemanticColorsLightDark',
+if 'compoundColorsDark' not in s:  # once: the run used to add these imports again every time
+    s = s.replace('import io.element.android.compound.colors.SemanticColorsLightDark',
               'import io.element.android.compound.colors.SemanticColorsLightDark\nimport io.element.android.compound.tokens.generated.compoundColorsDark\nimport io.element.android.compound.tokens.generated.compoundColorsLight')
 s = s.replace("""    override fun brandColorsFlow(sessionId: SessionId?): Flow<Color?> {
         return flowOf(null)
@@ -369,6 +372,22 @@ PY
 
 # Accent palette (persisted choice + settings dropdown)
 python3 "$HERE/accent-patch.py" "$SRC"
+
+# Security hardening (screen and keyboard privacy, photos without metadata, own push gateway): security-patch.py
+python3 "$HERE/security-patch.py" "$SRC" "${AVOQ_PUSH_URL:-https://push.avoq.fi}"
+
+# Release number in the month (the third part of the version, 26.11.N): upstream ships 1. A release of ours sets
+# AVOQ_VERSION_RELEASE (2..99) so the new APK has a higher versionCode than the one already installed; unset = 1.
+python3 - "$SRC" "${AVOQ_VERSION_RELEASE:-1}" <<'PY'
+import pathlib, re, sys
+src, n = pathlib.Path(sys.argv[1]), sys.argv[2]
+assert n.isdigit() and 1 <= int(n) <= 99, "AVOQ_VERSION_RELEASE must be 1..99"
+v = src / "plugins/src/main/kotlin/Versions.kt"
+t, c = re.subn(r"private const val versionReleaseNumber = \d+", f"private const val versionReleaseNumber = {int(n)}", v.read_text(), count=1)
+assert c == 1, "versionReleaseNumber not found"
+v.write_text(t)
+print("version release number:", n)
+PY
 
 # Icon: official Avoq Messenger icon (brand/messenger_app_icon_1024.png):
 # adaptive icon = navy gradient background + transparent trefoil foreground + white monochrome, legacy PNGs per density.

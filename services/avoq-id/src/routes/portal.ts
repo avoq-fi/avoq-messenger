@@ -14,13 +14,14 @@ import {
   linkIdentity,
   needsUsername,
   numbersOwnedBy,
+  sessionSecondsLeft,
   sessionUser,
   setUsername,
   usernameOf,
   walletsOf,
 } from "../db.js";
 import { UsernameError, validateUsername } from "../username.js";
-import { admit, beta, recordSignup } from "../beta.js";
+import { inviteEnabled, inviteStartCheck, signUpFrom } from "../beta.js";
 import {
   HoldError,
   KIND_CHOSEN,
@@ -69,12 +70,15 @@ const tgStartNetLimiter = rateLimit({ windowSeconds: 3600, max: 60, key: (req) =
 const tgVerifyLimiter = rateLimit({ windowSeconds: 3600, max: 30 });
 
 const COOKIE = "avoq_portal";
+/** A portal sign-in lasts 30 minutes; deleting the account or linking a wallet needs one from the last 10 minutes. */
+const PORTAL_SESSION_SECONDS = 30 * 60;
+const FRESH_SIGN_IN_SECONDS = 10 * 60;
 
 function sign(v: string): string {
   return createHmac("sha256", config.secrets.sessionKey).update(v).digest("base64url");
 }
 function setSessionCookie(res: Response, sid: string) {
-  res.cookie(COOKIE, `${sid}.${sign(sid)}`, { httpOnly: true, sameSite: "lax", secure: !config.devMode, path: "/portal", maxAge: 7 * 24 * 3600 * 1000 });
+  res.cookie(COOKIE, `${sid}.${sign(sid)}`, { httpOnly: true, sameSite: "lax", secure: !config.devMode, path: "/portal", maxAge: PORTAL_SESSION_SECONDS * 1000 });
 }
 function readSession(req: Request): string | undefined {
   const raw = req.cookies?.[COOKIE] as string | undefined;
@@ -84,7 +88,32 @@ function readSession(req: Request): string | undefined {
   const sid = raw.slice(0, i), mac = raw.slice(i + 1);
   const want = sign(sid);
   if (mac.length !== want.length || !timingSafeEqual(Buffer.from(mac), Buffer.from(want))) return undefined;
+  // a session longer than the portal allows (made before sessions were shortened) is no longer accepted
+  const left = sessionSecondsLeft(sid);
+  if (left === undefined || left > PORTAL_SESSION_SECONDS) return undefined;
   return sessionUser(sid);
+}
+
+/** The portal session id of the request, when its cookie is valid. */
+function sessionId(req: Request): string | undefined {
+  const raw = req.cookies?.[COOKIE] as string | undefined;
+  if (!raw) return undefined;
+  const i = raw.lastIndexOf(".");
+  if (i < 0) return undefined;
+  const sid = raw.slice(0, i), mac = raw.slice(i + 1);
+  const want = sign(sid);
+  return mac.length === want.length && timingSafeEqual(Buffer.from(mac), Buffer.from(want)) ? sid : undefined;
+}
+
+/** For the irreversible steps: the sign-in must be at most ten minutes old, else the user signs in again. */
+function requireFreshSignIn(req: Request, res: Response, next: NextFunction) {
+  const sid = sessionId(req);
+  const left = sessionSecondsLeft(sid);
+  if (sid && left !== undefined && PORTAL_SESSION_SECONDS - left <= FRESH_SIGN_IN_SECONDS) return next();
+  if (sid) destroySession(sid);
+  res.clearCookie(COOKIE, { path: "/portal" });
+  if (req.accepts(["html", "json"]) === "json") return res.status(401).json({ error: "please sign in again" });
+  return res.redirect("/portal/login");
 }
 function requireUser(req: Request, res: Response, next: NextFunction) {
   const u = readSession(req);
@@ -110,7 +139,7 @@ export function portalRoutes(): Router {
   r.get("/portal/login", (req, res) => {
     if (readSession(req)) return res.redirect("/portal");
     const tab = loginTab(req);
-    res.type("html").send(renderLogin({ base, tab, showInvite: beta.capPerDay > 0 || beta.maxAccounts > 0 }));
+    res.type("html").send(renderLogin({ base, tab, showInvite: inviteEnabled() }));
   });
   r.post("/portal/login/sms/start", smsLimiter, smsNetLimiter, async (req, res) => {
     const phoneInput = String(req.body?.phone ?? "");
@@ -118,42 +147,50 @@ export function portalRoutes(): Router {
     try {
       if (!loginMethods().phone) throw new SmsError("Phone sign-in is not available. Use Telegram instead.");
       if (!(await verifyTurnstile(req.body?.["cf-turnstile-response"], req.ip))) throw new SmsError("Please complete the human check and try again.");
+      const inviteErr = inviteStartCheck(invite, req.ip);
+      if (inviteErr) throw new SmsError(inviteErr);
       const { phone, devCode } = await startSms(phoneInput);
       res.type("html").send(renderLogin({ base, tab: "phone", phone, codeSent: true, devCode, invite }));
     } catch (err) {
-      if (err instanceof SmsError) return res.status(400).type("html").send(renderLogin({ base, tab: "phone", phone: phoneInput, error: err.message }));
+      if (err instanceof SmsError) return res.status(400).type("html").send(renderLogin({ base, tab: "phone", phone: phoneInput, error: err.message, invite, showInvite: inviteEnabled() }));
       throw err;
     }
   });
   r.post("/portal/login/sms/verify", (req, res) => {
     const phone = String(req.body?.phone ?? "");
+    const invite = String(req.body?.invite ?? "").trim();
     try {
       const ph = verifySms(phone, String(req.body?.code ?? ""));
       let userId = findUserByIdentity("phone", ph);
       if (!userId) {
-        const a = admit(String(req.body?.invite ?? "") || undefined);
+        const a = signUpFrom(req.ip, invite || undefined, () => {
+          const id = createUser();
+          linkIdentity("phone", ph, id);
+          return id;
+        });
         if (!a.ok && wantsJson(req)) return res.status(403).json({ error: a.reason, restart: true });
-        if (!a.ok) return res.status(403).type("html").send(renderLogin({ base, tab: "phone", error: a.reason, showInvite: true, phone }));
-        userId = createUser();
-        linkIdentity("phone", ph, userId);
-        recordSignup(userId, a.invite);
+        if (!a.ok) return res.status(403).type("html").send(renderLogin({ base, tab: "phone", error: a.reason, showInvite: true, phone, invite }));
+        userId = a.userId;
       }
-      setSessionCookie(res, createSession(userId));
+      setSessionCookie(res, createSession(userId, PORTAL_SESSION_SECONDS));
       if (wantsJson(req)) return res.json({ redirect: "/portal" });
       res.redirect("/portal");
     } catch (err) {
       if (err instanceof SmsError && wantsJson(req)) return codeError(res, 400, err.message);
-      if (err instanceof SmsError) return res.status(400).type("html").send(renderLogin({ base, tab: "phone", phone, codeSent: true, error: err.message }));
+      if (err instanceof SmsError) return res.status(400).type("html").send(renderLogin({ base, tab: "phone", phone, codeSent: true, error: err.message, invite }));
       throw err;
     }
   });
-  const showInvite = () => beta.capPerDay > 0 || beta.maxAccounts > 0;
+  const showInvite = inviteEnabled;
   r.post("/portal/login/telegram/start", tgStartLimiter, tgStartNetLimiter, async (req, res) => {
     const invite = String(req.body?.invite ?? "").trim();
     if (!loginMethods().telegram) return res.redirect(base);
     if (!(await verifyTurnstile(req.body?.["cf-turnstile-response"], req.ip))) {
       return res.status(400).type("html").send(renderLogin({ base, tab: "telegram", error: "Please complete the human check and try again.", invite, showInvite: showInvite() }));
     }
+    // a typed invite is checked before the bot step, so a wrong code never costs a Telegram round trip
+    const inviteErr = inviteStartCheck(invite, req.ip);
+    if (inviteErr) return res.status(400).type("html").send(renderLogin({ base, tab: "telegram", error: inviteErr, invite, showInvite: true }));
     const { token, link } = startTelegramLogin();
     res.type("html").send(renderLogin({ base, tab: "telegram", tg: { token, link }, invite, devCode: await devBotCode(token) }));
   });
@@ -171,14 +208,16 @@ export function portalRoutes(): Router {
     }
     let userId = findUserByIdentity("telegram", tgHash);
     if (!userId) {
-      const a = admit(invite || undefined);
+      const a = signUpFrom(req.ip, invite || undefined, () => {
+        const id = createUser();
+        linkIdentity("telegram", tgHash, id);
+        return id;
+      });
       if (!a.ok && wantsJson(req)) return res.status(403).json({ error: a.reason, restart: true });
       if (!a.ok) return res.status(403).type("html").send(renderLogin({ base, tab: "telegram", error: a.reason, showInvite: true, invite }));
-      userId = createUser();
-      linkIdentity("telegram", tgHash, userId);
-      recordSignup(userId, a.invite);
+      userId = a.userId;
     }
-    setSessionCookie(res, createSession(userId));
+    setSessionCookie(res, createSession(userId, PORTAL_SESSION_SECONDS));
     if (wantsJson(req)) return res.json({ redirect: "/portal" });
     res.redirect("/portal");
   });
@@ -198,7 +237,7 @@ export function portalRoutes(): Router {
         userId = createUser();
         linkIdentity("wallet", address, userId);
       }
-      setSessionCookie(res, createSession(userId));
+      setSessionCookie(res, createSession(userId, PORTAL_SESSION_SECONDS));
       res.json({ redirect: "/portal" });
     } catch (err) {
       if (err instanceof SiweError) return res.status(400).json({ error: err.message });
@@ -243,7 +282,7 @@ export function portalRoutes(): Router {
       ),
     );
   });
-  r.post("/portal/account/delete", requireUser, async (req, res) => {
+  r.post("/portal/account/delete", requireUser, requireFreshSignIn, async (req, res) => {
     if (String(req.body?.confirm ?? "") !== "DELETE") return res.redirect("/portal/account/delete?error=1");
     const userId = uid(req);
     const matrixUser = matrixUserOf(userId);
@@ -269,7 +308,7 @@ export function portalRoutes(): Router {
     if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return res.status(400).json({ error: "bad address" });
     res.json(newSiweMessage(address as Address, "portal-link"));
   });
-  r.post("/portal/wallet/verify", requireUser, async (req, res) => {
+  r.post("/portal/wallet/verify", requireUser, requireFreshSignIn, async (req, res) => {
     const { message, signature } = req.body ?? {};
     if (typeof message !== "string" || typeof signature !== "string") return res.status(400).json({ error: "bad request" });
     try {

@@ -1,9 +1,9 @@
-import Provider, { type Configuration, type KoaContextWithOIDC } from "oidc-provider";
+import Provider, { interactionPolicy, type Configuration, type KoaContextWithOIDC } from "oidc-provider";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { generateKeyPairSync } from "node:crypto";
 import { config } from "./config.js";
-import { numbersOwnedBy, userExists, usernameOf, vanityLabel, walletsOf } from "./db.js";
+import { endOidcSessions, numbersOwnedBy, userExists, usernameOf, vanityLabel, walletsOf } from "./db.js";
 import { displayUsername } from "./username.js";
 import { displayNameFor } from "./display.js";
 import { holderDisplayName } from "./vanity.js";
@@ -33,6 +33,27 @@ export function claimsFor(userId: string): { sub: string; [k: string]: unknown }
     avoq_numbers: numbers,
     avoq_username: username ?? null,
   };
+}
+
+/**
+ * Every authorization request is answered by a person, never by a cookie. A sign-in the browser still holds (the same
+ * phone after the app was wiped with the duress PIN, a shared computer, a stolen browser profile) must not open the
+ * account again without a new code or wallet signature. The check passes only while the request carries the login it
+ * just obtained in its own interaction; a new request has none and gets the login page, whatever session exists.
+ * It does not depend on `prompt=login` or `max_age`, which the homeserver does not forward.
+ */
+export function freshLoginRequired(ctx: { oidc: { result?: { login?: unknown } } }): boolean {
+  return !ctx.oidc.result?.login;
+}
+
+function loginEveryTimePolicy() {
+  const policy = interactionPolicy.base();
+  policy.get("login")!.checks.add(
+    new interactionPolicy.Check("fresh_login", "A new sign-in is required for every request", "login_required", (ctx) =>
+      freshLoginRequired(ctx as never) ? interactionPolicy.Check.REQUEST_PROMPT : interactionPolicy.Check.NO_NEED_TO_PROMPT,
+    ),
+  );
+  return policy;
 }
 
 export function buildProvider(): Provider {
@@ -68,10 +89,12 @@ export function buildProvider(): Provider {
       IdToken: 3600,
       RefreshToken: 30 * 24 * 3600,
       Interaction: 900,
-      Session: 14 * 24 * 3600,
+      // only carries one sign-in from the login step to its redirect: never a remembered login (fresh_login policy)
+      Session: 900,
       Grant: 30 * 24 * 3600,
     },
     interactions: {
+      policy: loginEveryTimePolicy(),
       url: (_ctx: KoaContextWithOIDC, interaction) => `/interaction/${interaction.uid}`,
     },
     async findAccount(_ctx, id) {
@@ -92,6 +115,12 @@ export function buildProvider(): Provider {
   };
   const provider = new Provider(config.issuer, configuration);
   provider.proxy = true;
+  // A revoked token (sign-out from a device) also ends whatever browser session of that account is left
+  const endSessions = (token: { accountId?: string }) => {
+    if (token.accountId) endOidcSessions(token.accountId);
+  };
+  provider.on("access_token.destroyed", endSessions);
+  provider.on("refresh_token.destroyed", endSessions);
   return provider;
 }
 
