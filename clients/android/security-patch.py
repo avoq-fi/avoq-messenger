@@ -289,12 +289,32 @@ object AvoqWipe {
         markers(context).forEach { it.delete() }
     }
 
-    /** Completes an interrupted wipe. Returns true when there was one. */
-    fun resumeIfPending(context: Context): Boolean {
+    /** The database of the UnifiedPush connector. */
+    const val CONNECTOR_DB = "unifiedpush-connector"
+
+    /**
+     * A context whose application context is never null. Inside Application.attachBaseContext getApplicationContext()
+     * still returns null, and the UnifiedPush connector needs it: until then this context stands in for it.
+     */
+    fun earlyAppContext(context: Context): Context =
+        context.applicationContext ?: object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+        }
+
+    /**
+     * Completes an interrupted wipe. Returns true when there was one.
+     *
+     * The push registration is withdrawn at the distributor first, while the connector still knows it; then everything
+     * goes, the connector database included. The connector of this process may still hold that database open, so the
+     * first activity of this process starts a new process (see [mustStartClean]).
+     */
+    fun resumeIfPending(
+        context: Context,
+        withdrawPush: (Context) -> Unit = { org.unifiedpush.android.connector.UnifiedPush.removeDistributor(it) },
+    ): Boolean {
         if (!isPending(context)) return false
         clearSystemTraces(context)
-        // the push registration at the distributor, while what is left of its data is still there
-        runCatching { org.unifiedpush.android.connector.UnifiedPush.removeDistributor(context) }
+        runCatching { withdrawPush(earlyAppContext(context)) }
         deleteKeystoreEntries()
         wipeFiles(context)
         finish(context)
@@ -303,20 +323,20 @@ object AvoqWipe {
     }
 
     /**
-     * After a finished interrupted wipe, the first activity that comes back with saved state (the system restores the
-     * old task after a process death) would rebuild screens of the erased account. True once in that case: the caller
-     * then starts a clean task instead.
+     * After a finished interrupted wipe the process still carries what ran before the wipe: objects that hold deleted
+     * files open (the push connector database), and screens of the erased account the system may restore. True once,
+     * for the first activity of that process, saved state or not: the caller then starts a new process on a clean task.
      */
-    fun mustStartClean(savedInstanceState: Bundle?): Boolean = synchronized(this) {
+    fun mustStartClean(@Suppress("UNUSED_PARAMETER") savedInstanceState: Bundle?): Boolean = synchronized(this) {
         if (!freshStart) return false
         freshStart = false
-        savedInstanceState != null
+        true
     }
 
     /** Tests only. */
     fun resetFreshStartForTests() = synchronized(this) { freshStart = false }
 
-    /** Installed from the Application right after [resumeIfPending]: a restored activity is replaced by a clean task. */
+    /** Installed from the Application right after [resumeIfPending]: the first activity is replaced by a new process. */
     fun installFreshStartGuard(application: Application) {
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) = guard(activity, savedInstanceState)
@@ -337,7 +357,7 @@ object AvoqWipe {
     private fun guard(activity: Activity, savedInstanceState: Bundle?) {
         if (!mustStartClean(savedInstanceState)) return
         val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.component ?: return
-        // a new task on the empty sign-in screen; this process ends before the old screens are rebuilt
+        // a new process on a new task with the empty sign-in screen; this process ends before anything else runs
         activity.startActivity(Intent.makeRestartActivityTask(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         Runtime.getRuntime().exit(0)
     }
@@ -1094,13 +1114,32 @@ enum class AvoqDuressError(val message: String) {
     SAME_AS_PIN("The duress PIN must be different from your PIN."),
 }
 
+/** Rules shared by the PIN and the duress PIN. */
+object AvoqPinRules {
+    /** Only the ASCII digits 0-9: other Unicode digits (Arabic-Indic, full-width and so on) never count as a PIN. */
+    fun isAsciiDigits(pin: String): Boolean = pin.isNotEmpty() && pin.all { it in '0'..'9' }
+
+    /**
+     * Too easy to guess: a forbidden code, one digit repeated (222222), or digits that go up or down by one
+     * (234567, 987654). Other patterns, palindromes included, stay allowed.
+     */
+    fun isTooSimple(pin: String, forbidden: Set<String>): Boolean {
+        if (pin in forbidden) return true
+        if (!isAsciiDigits(pin)) return true
+        if (pin.length < 2) return false
+        if (pin.toSet().size == 1) return true
+        val steps = pin.zipWithNext { a, b -> b - a }.toSet()
+        return steps == setOf(1) || steps == setOf(-1)
+    }
+}
+
 object AvoqDuressRules {
     /** Checks everything except "different from the real PIN", which needs the stored PIN. */
     fun check(duress: String, confirmation: String, pinSize: Int, forbidden: Set<String>): AvoqDuressError? = when {
-        duress.isEmpty() || !duress.all { it in '0'..'9' } -> AvoqDuressError.NOT_DIGITS
+        !AvoqPinRules.isAsciiDigits(duress) -> AvoqDuressError.NOT_DIGITS
         duress.length != pinSize -> AvoqDuressError.WRONG_LENGTH
         duress != confirmation -> AvoqDuressError.MISMATCH
-        duress in forbidden || duress.toSet().size == 1 -> AvoqDuressError.TOO_SIMPLE
+        AvoqPinRules.isTooSimple(duress, forbidden) -> AvoqDuressError.TOO_SIMPLE
         else -> null
     }
 }
@@ -1126,7 +1165,10 @@ edit(PM, [
     ("avoqDuressChanged", "    private val migrationMutex = Mutex()\n",
      "    private val migrationMutex = Mutex()\n    private val avoqDuressChanged = kotlinx.coroutines.flow.MutableStateFlow(0)\n"),
     ("deleteDuressPinCode() // Avoq: a new PIN", "        lockScreenStore.saveEncryptedPinCode(encryptedPinCode)\n",
-     "        lockScreenStore.saveEncryptedPinCode(encryptedPinCode)\n        deleteDuressPinCode() // Avoq: a new PIN resets the duress PIN\n"),
+     "        // Avoq: a new PIN resets the duress PIN. It goes before the new PIN is saved, so the app stopping in between\n"
+     "        // can never leave the old duress PIN next to a new PIN.\n"
+     "        deleteDuressPinCode() // Avoq: a new PIN resets the duress PIN\n"
+     "        lockScreenStore.saveEncryptedPinCode(encryptedPinCode)\n"),
     ("deleteDuressPinCode() // Avoq: no PIN", "        lockScreenStore.deleteEncryptedPinCode()\n",
      "        lockScreenStore.deleteEncryptedPinCode()\n        deleteDuressPinCode() // Avoq: no PIN, no duress PIN\n"),
     ("override suspend fun isDuressPinCode", """    override suspend fun getRemainingPinCodeAttemptsNumber(): Int {
@@ -1501,10 +1543,50 @@ class AvoqDuressTest {
         assertThat(AvoqDuressRules.check("12a4", "12a4", 4, forbidden)).isEqualTo(AvoqDuressError.NOT_DIGITS)
         assertThat(AvoqDuressRules.check("123", "123", 4, forbidden)).isEqualTo(AvoqDuressError.WRONG_LENGTH)
         assertThat(AvoqDuressRules.check("123456", "123456", 4, forbidden)).isEqualTo(AvoqDuressError.WRONG_LENGTH)
-        assertThat(AvoqDuressRules.check("9876", "9875", 4, forbidden)).isEqualTo(AvoqDuressError.MISMATCH)
+        assertThat(AvoqDuressRules.check("9731", "9730", 4, forbidden)).isEqualTo(AvoqDuressError.MISMATCH)
         assertThat(AvoqDuressRules.check("1234", "1234", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
         assertThat(AvoqDuressRules.check("7777", "7777", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
-        assertThat(AvoqDuressRules.check("9876", "9876", 4, forbidden)).isNull()
+        assertThat(AvoqDuressRules.check("2345", "2345", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
+        assertThat(AvoqDuressRules.check("9876", "9876", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
+        assertThat(AvoqDuressRules.check("9731", "9731", 4, forbidden)).isNull()
+        assertThat(AvoqDuressRules.check("1221", "1221", 4, forbidden)).isNull()
+    }
+
+    @Test
+    fun `pin rules - repeated digits and runs up or down are too simple, other patterns are not`() {
+        val sixDigits = setOf("000000", "123456", "111111", "654321")
+        listOf("222222", "999999", "234567", "345678", "987654", "876543", "012345").forEach {
+            com.google.common.truth.Truth.assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isTrue()
+        }
+        listOf("123321", "445544", "121212", "135790", "246813", "902468", "112233").forEach {
+            com.google.common.truth.Truth.assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isFalse()
+        }
+        assertThat(AvoqPinRules.isTooSimple("123456", emptySet())).isTrue()
+        assertThat(AvoqPinRules.isTooSimple("", emptySet())).isTrue()
+        assertThat(AvoqPinRules.isAsciiDigits("135790")).isTrue()
+        assertThat(AvoqPinRules.isAsciiDigits("\\u0661\\u0663\\u0665\\u0667\\u0669\\u0660")).isFalse()
+        assertThat(AvoqDuressRules.check("\\u0661\\u0663\\u0665\\u0667", "\\u0661\\u0663\\u0665\\u0667", 4, forbidden)).isEqualTo(AvoqDuressError.NOT_DIGITS)
+    }
+
+    @Test
+    fun `manager - a new PIN removes the duress PIN before it is saved`() = runTest {
+        val store = InMemoryLockScreenStore()
+        val manager = aPinCodeManager(lockScreenStore = store).apply {
+            createPinCode(pin)
+            setDuressPinCode("9731", "9731")
+        }
+        val order = mutableListOf<String>()
+        val recording = object : io.element.android.features.lockscreen.impl.storage.LockScreenStore by store {
+            override suspend fun saveEncryptedPinCode(pinCode: String) {
+                order += "pin:" + (store.getEncryptedDuressCode() == null)
+                store.saveEncryptedPinCode(pinCode)
+            }
+        }
+        val second = aPinCodeManager(lockScreenStore = recording)
+        second.createPinCode("4592")
+        // when the new PIN is written the duress PIN is already gone
+        assertThat(order).containsExactly("pin:true")
+        assertThat(manager.isDuressPinCode("9731")).isFalse()
     }
 
     @Test
@@ -1512,30 +1594,30 @@ class AvoqDuressTest {
         val manager = aPinCodeManager().apply { createPinCode(pin) }
         assertThat(manager.hasDuressPinCode().first()).isFalse()
         assertThat(manager.setDuressPinCode(pin, pin)).isEqualTo(AvoqDuressError.SAME_AS_PIN)
-        assertThat(manager.setDuressPinCode("98765", "98765")).isEqualTo(AvoqDuressError.WRONG_LENGTH)
+        assertThat(manager.setDuressPinCode("97315", "97315")).isEqualTo(AvoqDuressError.WRONG_LENGTH)
         assertThat(manager.hasDuressPinCode().first()).isFalse()
-        assertThat(manager.setDuressPinCode("9876", "9876")).isNull()
+        assertThat(manager.setDuressPinCode("9731", "9731")).isNull()
         assertThat(manager.hasDuressPinCode().first()).isTrue()
-        assertThat(manager.isDuressPinCode("9876")).isTrue()
+        assertThat(manager.isDuressPinCode("9731")).isTrue()
         assertThat(manager.isDuressPinCode(pin)).isFalse()
         assertThat(manager.isDuressPinCode("1111")).isFalse()
         // the duress PIN is not the PIN: it never unlocks
-        assertThat(manager.verifyPinCode("9876")).isFalse()
+        assertThat(manager.verifyPinCode("9731")).isFalse()
     }
 
     @Test
     fun `manager - without a PIN there is no duress PIN, and a new or removed PIN clears it`() = runTest {
         val manager = aPinCodeManager()
-        assertThat(manager.setDuressPinCode("9876", "9876")).isEqualTo(AvoqDuressError.NO_PIN)
+        assertThat(manager.setDuressPinCode("9731", "9731")).isEqualTo(AvoqDuressError.NO_PIN)
         manager.createPinCode(pin)
-        assertThat(manager.setDuressPinCode("9876", "9876")).isNull()
-        manager.createPinCode("4567")
+        assertThat(manager.setDuressPinCode("9731", "9731")).isNull()
+        manager.createPinCode("4592")
         assertThat(manager.hasDuressPinCode().first()).isFalse()
-        assertThat(manager.isDuressPinCode("9876")).isFalse()
-        assertThat(manager.setDuressPinCode("9876", "9876")).isNull()
+        assertThat(manager.isDuressPinCode("9731")).isFalse()
+        assertThat(manager.setDuressPinCode("9731", "9731")).isNull()
         manager.deletePinCode()
         assertThat(manager.hasDuressPinCode().first()).isFalse()
-        assertThat(manager.isDuressPinCode("9876")).isFalse()
+        assertThat(manager.isDuressPinCode("9731")).isFalse()
     }
 
     private suspend fun TestScope.unlockPresenter(manager: PinCodeManager, wipe: AvoqPanicWipe): PinUnlockPresenter {
@@ -1555,12 +1637,12 @@ class AvoqDuressTest {
     fun `unlock - the duress PIN wipes at once, without unlocking or counting a wrong attempt`() = runTest {
         val manager = aPinCodeManager(lockScreenStore = InMemoryLockScreenStore()).apply {
             createPinCode(pin)
-            setDuressPinCode("9876", "9876")
+            setDuressPinCode("9731", "9731")
         }
         val wipe = FakeAvoqPanicWipe()
         unlockPresenter(manager, wipe).test {
             val ready = awaitItemMatching { it.pinEntry is AsyncData.Success }
-            ready.eventSink(PinUnlockEvent.OnPinEntryChanged("9876"))
+            ready.eventSink(PinUnlockEvent.OnPinEntryChanged("9731"))
             advanceUntilIdle()
             assertThat(wipe.calls).isEqualTo(1)
             cancelAndIgnoreRemainingEvents()
@@ -1572,7 +1654,7 @@ class AvoqDuressTest {
     fun `unlock - the real PIN unlocks and a wrong PIN counts, neither wipes`() = runTest {
         val manager = aPinCodeManager().apply {
             createPinCode(pin)
-            setDuressPinCode("9876", "9876")
+            setDuressPinCode("9731", "9731")
         }
         val wipe = FakeAvoqPanicWipe()
         unlockPresenter(manager, wipe).test {
@@ -2154,3 +2236,204 @@ for name in ("test processing svg", "test processing svg without compression"):
     t = t[:start] + body + t[end:]
 ut.write_text(t)
 print("upstream preprocessor tests: neutral names, SVG refused")
+
+# ---------------------------------------------------------------- troubleshooter: the push server takes notifications from the AVOQ server only
+# The push server answers 403 to every notification that does not come from the AVOQ server, so the test push a device
+# sends to itself ("Test Push loop back") is refused there by design. That answer proves only that the server refuses
+# the test, not that messages arrive, so the test says so instead of showing an error.
+from urllib.parse import urlparse as _urlparse
+push_host = _urlparse(push_base).hostname
+server_only_text = (f"{push_host} blocks direct test pushes from devices, so this self-test cannot run here. "
+                    "Verify push by receiving a real message.")
+PUSH_API = "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api"
+PUSH_IMPL = "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl"
+PUSH_TEST = "libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl"
+edit(f"{PUSH_API}/gateway/PushGatewayFailure.kt", [
+    ("class ServerOnly", "    class RateLimited : PushGatewayFailure()\n}",
+     "    class RateLimited : PushGatewayFailure()\n\n"
+     "    /**\n"
+     "     * Avoq: the push server takes notifications from the AVOQ server only, so it refused one sent by this device.\n"
+     "     */\n"
+     "    class ServerOnly : PushGatewayFailure()\n}"),
+])
+edit(f"{PUSH_IMPL}/pushgateway/PushGatewayNotifyRequest.kt", [
+    ("PushGatewayFailure.ServerOnly()", """            if (httpException.code() in RATE_LIMITED_STATUS_CODES) {
+                throw PushGatewayFailure.RateLimited()
+            }
+""", """            if (httpException.code() in RATE_LIMITED_STATUS_CODES) {
+                throw PushGatewayFailure.RateLimited()
+            }
+            // Avoq: our push server answers 403 to every notification that does not come from the AVOQ server
+            if (httpException.code() == 403 && params.url.startsWith(AVOQ_PUSH_SERVER)) {
+                throw PushGatewayFailure.ServerOnly()
+            }
+"""),
+    ("AVOQ_PUSH_SERVER =", "private val RATE_LIMITED_STATUS_CODES = setOf(429, 507)\n",
+     "private val RATE_LIMITED_STATUS_CODES = setOf(429, 507)\n\n"
+     "/** Avoq: our push server. */\n"
+     'internal const val AVOQ_PUSH_SERVER = ""\n'),
+])
+edit(f"{PUSH_IMPL}/troubleshoot/PushLoopbackTest.kt", [
+    ("PushGatewayFailure.ServerOnly", """        } catch (e: Exception) {
+            Timber.e(e, "Failed to test push")""", """        } catch (_: PushGatewayFailure.ServerOnly) {
+            // Avoq: the push server refuses test pushes sent by devices, so this test cannot run against it
+            delegate.updateState(
+                description = AVOQ_SERVER_ONLY_DESCRIPTION,
+                status = NotificationTroubleshootTestState.Status.Success,
+            )
+            job.cancel()
+            return
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to test push")"""),
+    ("AVOQ_SERVER_ONLY_DESCRIPTION =", "@ContributesIntoSet(SessionScope::class)\nclass PushLoopbackTest(",
+     "/** Avoq: shown instead of an error when the push server refuses the test push. */\n"
+     'internal const val AVOQ_SERVER_ONLY_DESCRIPTION = ""\n\n'
+     "@ContributesIntoSet(SessionScope::class)\nclass PushLoopbackTest("),
+])
+# the push server address can change between runs (AVOQ_PUSH_URL), so these two values are set on every run
+for rel, name, value in [
+    (f"{PUSH_IMPL}/pushgateway/PushGatewayNotifyRequest.kt", "AVOQ_PUSH_SERVER", push_base + "/"),
+    (f"{PUSH_IMPL}/troubleshoot/PushLoopbackTest.kt", "AVOQ_SERVER_ONLY_DESCRIPTION", server_only_text),
+]:
+    q = src / rel
+    t, n = re.subn(rf'internal const val {name} = "[^"]*"', lambda _m: f'internal const val {name} = "{value}"', q.read_text(), count=1)
+    assert n == 1, f"{rel}: {name} not found"
+    q.write_text(t)
+
+edit(f"{PUSH_TEST}/pushgateway/DefaultPushGatewayNotifyRequestTest.kt", [
+    ("notify refused by our push server", "class DefaultPushGatewayNotifyRequestTest {\n",
+     """class DefaultPushGatewayNotifyRequestTest {
+    // Avoq: a 403 from our push server means it takes notifications from the AVOQ server only
+    @Test
+    fun `notify refused by our push server throws ServerOnly`() {
+        val factory = FakePushGatewayApiFactory(
+            notifyResponse = {
+                throw HttpException(Response.error<Unit>(403, "".toResponseBody()))
+            }
+        )
+        val pushGatewayNotifyRequest = DefaultPushGatewayNotifyRequest(
+            pushGatewayApiFactory = factory,
+        )
+        assertThrows(PushGatewayFailure.ServerOnly::class.java) {
+            runTest {
+                pushGatewayNotifyRequest.execute(
+                    PushGatewayNotifyRequest.Params(
+                        url = AVOQ_PUSH_SERVER + "_matrix/push/v1/notify",
+                        appId = "anAppId",
+                        pushKey = "aPushKey",
+                        eventId = DefaultTestPush.TEST_EVENT_ID,
+                        roomId = DefaultTestPush.TEST_ROOM_ID,
+                    )
+                )
+            }
+        }
+    }
+
+    // Avoq: a 403 from any other gateway stays an ordinary error
+    @Test
+    fun `notify refused by another gateway stays an http error`() {
+        val factory = FakePushGatewayApiFactory(
+            notifyResponse = {
+                throw HttpException(Response.error<Unit>(403, "".toResponseBody()))
+            }
+        )
+        val pushGatewayNotifyRequest = DefaultPushGatewayNotifyRequest(
+            pushGatewayApiFactory = factory,
+        )
+        assertThrows(HttpException::class.java) {
+            runTest {
+                pushGatewayNotifyRequest.execute(
+                    PushGatewayNotifyRequest.Params(
+                        url = "https://gateway.example.org/_matrix/push/v1/notify",
+                        appId = "anAppId",
+                        pushKey = "aPushKey",
+                        eventId = DefaultTestPush.TEST_EVENT_ID,
+                        roomId = DefaultTestPush.TEST_ROOM_ID,
+                    )
+                )
+            }
+        }
+    }
+
+"""),
+])
+edit(f"{PUSH_TEST}/troubleshoot/PushLoopbackTestTest.kt", [
+    ("PushLoopbackTest ServerOnly", "class PushLoopbackTestTest {\n",
+     """class PushLoopbackTestTest {
+    // Avoq: our push server refusing the test push means the test cannot run, which is not an error
+    @Test
+    fun `test PushLoopbackTest ServerOnly says the test cannot run here`() = runTest {
+        val sut = createPushLoopbackTest(
+            pushService = FakePushService(
+                testPushBlock = {
+                    throw PushGatewayFailure.ServerOnly()
+                }
+            ),
+        )
+        sut.runAndTestState {
+            assertThat(awaitItem().status).isEqualTo(NotificationTroubleshootTestState.Status.Idle(true))
+            assertThat(awaitItem().status).isEqualTo(NotificationTroubleshootTestState.Status.InProgress)
+            val lastItem = awaitItem()
+            assertThat(lastItem.status).isEqualTo(NotificationTroubleshootTestState.Status.Success)
+            assertThat(lastItem.description).isEqualTo(AVOQ_SERVER_ONLY_DESCRIPTION)
+        }
+    }
+
+"""),
+])
+print("troubleshooter: push server refusing the test push is expected")
+
+# ---------------------------------------------------------------- PIN rules: the PIN follows the same rules as the duress PIN
+LSI = "features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl"
+edit(f"{LSI}/setup/pin/validation/PinValidator.kt", [
+    ("AvoqPinRules.isTooSimple(pinAsText", "        val isForbidden = lockScreenConfig.forbiddenPinCodes.any { it == pinAsText }\n",
+     "        // Avoq: every place filled with an ASCII digit 0-9, and the same rules as for the duress PIN (one digit\n"
+     "        // repeated, digits going up or down by one)\n"
+     "        val isForbidden = !pinEntry.isComplete() ||\n"
+     "            !io.element.android.features.lockscreen.impl.pin.AvoqPinRules.isAsciiDigits(pinAsText) ||\n"
+     "            io.element.android.features.lockscreen.impl.pin.AvoqPinRules.isTooSimple(pinAsText, lockScreenConfig.forbiddenPinCodes)\n"),
+])
+pv_test = src / "features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/AvoqPinValidatorTest.kt"
+pv_test.parent.mkdir(parents=True, exist_ok=True)
+pv_test.write_text('''/*
+ * Avoq: PIN rules tests. Licensed like the surrounding code (AGPL-3.0).
+ */
+package io.element.android.features.lockscreen.impl.setup.pin.validation
+
+import com.google.common.truth.Truth.assertWithMessage
+import io.element.android.features.lockscreen.impl.fixtures.aLockScreenConfig
+import io.element.android.features.lockscreen.impl.pin.model.PinEntry
+import org.junit.Test
+
+class AvoqPinValidatorTest {
+    private val validator = PinValidator(
+        aLockScreenConfig(forbiddenPinCodes = setOf("000000", "123456", "111111", "654321"), pinSize = 6)
+    )
+
+    private fun validate(pin: String) = validator.isPinValid(PinEntry.createEmpty(6).fillWith(pin))
+
+    @Test
+    fun `repeated digits and runs up or down are refused`() {
+        listOf("000000", "111111", "222222", "999999", "123456", "234567", "987654", "654321").forEach {
+            assertWithMessage(it).that(validate(it)).isEqualTo(PinValidator.Result.Invalid(SetupPinFailure.ForbiddenPin))
+        }
+    }
+
+    @Test
+    fun `only ASCII digits count, other Unicode digits are refused`() {
+        // Arabic-Indic, Extended Arabic-Indic, full-width and Devanagari digits: Char.isDigit() is true for all of them
+        listOf("\\u0661\\u0663\\u0665\\u0667\\u0669\\u0660", "\\u06f1\\u06f3\\u06f5\\u06f7\\u06f9\\u06f0",
+            "\\uff11\\uff13\\uff15\\uff17\\uff19\\uff10", "\\u0967\\u0969\\u096b\\u096d\\u096f\\u0966", "13579a", "1357 9").forEach {
+            assertWithMessage(it).that(validate(it)).isEqualTo(PinValidator.Result.Invalid(SetupPinFailure.ForbiddenPin))
+        }
+    }
+
+    @Test
+    fun `other patterns are accepted, palindromes included`() {
+        listOf("123321", "445544", "121212", "135790", "902468").forEach {
+            assertWithMessage(it).that(validate(it)).isEqualTo(PinValidator.Result.Valid)
+        }
+    }
+}
+''')
+print("PIN rules: one set of rules for the PIN and the duress PIN")

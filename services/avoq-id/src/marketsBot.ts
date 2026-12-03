@@ -45,10 +45,14 @@ function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 }
 
+/** First line of every markets post while the token presale is being prepared. */
+export const VOQ_URL = "https://presale.avoq.fi/early";
+export const VOQ_LINE = `◆ $VOQ (AVOQ) - Presale opens soon · ${VOQ_URL}`;
+
 export function buildSummary(coins: Coin[], asOf: Date, link: string): { body: string; formatted_body: string } {
   const top = coins.slice(0, 10);
   const lines = top.map((c) => `${c.market_cap_rank}. ${c.name} (${c.symbol.toUpperCase()}) $${fmtPrice(c.current_price)} ${fmtPct(c.price_change_percentage_24h_in_currency)}`);
-  const body = `Markets ${asOf.toUTCString().slice(17, 22)} UTC\n${lines.join("\n")}\nFull screen: ${link}`;
+  const body = `${VOQ_LINE}\nMarkets ${asOf.toUTCString().slice(17, 22)} UTC\n${lines.join("\n")}\nFull screen: ${link}`;
   const rows = top
     .map((c) => {
       const p = c.price_change_percentage_24h_in_currency ?? 0;
@@ -56,7 +60,8 @@ export function buildSummary(coins: Coin[], asOf: Date, link: string): { body: s
       return `${c.market_cap_rank}. <b>${esc(c.name)}</b> ${esc(c.symbol.toUpperCase())} · $${fmtPrice(c.current_price)} · <font color="${color}">${fmtPct(c.price_change_percentage_24h_in_currency)}</font>`;
     })
     .join("<br>");
-  const formatted_body = `<b>Markets</b> · ${asOf.toUTCString().slice(17, 22)} UTC · price and 24h change<br>${rows}<br><a href="${link}">Full screen with charts</a> · data by CoinGecko`;
+  const voq = `◆ <b>$VOQ</b> (AVOQ) - Presale opens soon · <a href="${VOQ_URL}">${VOQ_URL}</a>`;
+  const formatted_body = `${voq}<br><b>Markets</b> · ${asOf.toUTCString().slice(17, 22)} UTC · price and 24h change<br>${rows}<br><a href="${link}">Full screen with charts</a> · data by CoinGecko`;
   return { body, formatted_body };
 }
 

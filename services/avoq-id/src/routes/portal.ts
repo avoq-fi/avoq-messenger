@@ -39,7 +39,6 @@ import {
   serialOf,
   publicClient,
   signAssignment,
-  syncNumbers,
   creditsFromAmount,
   creditCost,
   buyState,
@@ -48,6 +47,7 @@ import {
   walletStatus,
 } from "../chain.js";
 import { isHeld, markHoldsUsed, takeHold } from "../holds.js";
+import { confirmResult, syncAfterReceipt } from "../confirm.js";
 import { format, isPremiumId, parseNumber } from "../numbers.js";
 import { formatWithLabel, isValidLabel, labelMatches, lettersToDigits, parseVanityInput, reservedReason } from "../vanity.js";
 import { page, usernamePage, walletJs } from "../views.js";
@@ -454,7 +454,7 @@ export function portalRoutes(): Router {
     const script = `${walletJs}
       const CHAIN=${config.chain.chainId};
       async function post(url, body){const r=await fetch(url,{method:"POST",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify(body||{})});const j=await r.json();if(!r.ok)throw new Error(j.error||"request failed");return j;}
-      async function sendTx(tx){const from=await getWallet();await ensureChain(CHAIN);const hash=await window.ethereum.request({method:"eth_sendTransaction",params:[{from,to:tx.to,data:tx.data,value:tx.value}]});show("txStatus","Transaction sent: "+hash+" · waiting for confirmation…");const j=await post("/portal/confirm",{hash});show("txStatus","Done. Your number: "+j.numbers.join(", "),"ok");setTimeout(()=>{location.href=j.minted&&j.minted.length?"/portal?new="+j.minted[0]+"#n-"+j.minted[0]:"/portal"},1200);}
+      async function sendTx(tx){const from=await getWallet();await ensureChain(CHAIN);const hash=await window.ethereum.request({method:"eth_sendTransaction",params:[{from,to:tx.to,data:tx.data,value:tx.value}]});show("txStatus","Transaction sent: "+hash+" · waiting for confirmation…");const j=await post("/portal/confirm",{hash});show("txStatus",j.pending?j.message:"Done. Your number: "+j.numbers.join(", "),"ok");setTimeout(()=>{location.href=j.minted&&j.minted.length?"/portal?new="+j.minted[0]+"#n-"+j.minted[0]:"/portal"},j.pending?6000:1200);}
       document.getElementById("link").onclick=async()=>{try{show("linkStatus","Waiting for your wallet…");await ensureChain(CHAIN);await signIn("/portal","portal-link".replace("portal-link","wallet"));location.reload();}catch(err){show("linkStatus",err.message||String(err),"err");}};
       const assignBtn=document.getElementById("assign"); if(assignBtn) assignBtn.onclick=async()=>{try{const from=await getWallet();show("txStatus","Picking a number for you…");const j=await post("/portal/allocate",{wallet:from});show("txStatus","Your number will be "+j.formatted+". Confirm in your wallet.");await sendTx(j.tx);}catch(err){show("txStatus",err.message||String(err),"err");}};
       const buyBtn=document.getElementById("buy"); if(buyBtn) buyBtn.onclick=async()=>{try{const from=await getWallet();show("txStatus","Picking a number for you…");const j=await post("/portal/buy",{wallet:from});show("txStatus","Your number will be "+j.formatted+". Confirm the payment in your wallet.");await sendTx(j.tx);}catch(err){show("txStatus",err.message||String(err),"err");}};
@@ -682,11 +682,13 @@ export function portalRoutes(): Router {
     if (!/^0x[0-9a-f]{64}$/i.test(hash)) return res.status(400).json({ error: "bad tx hash" });
     const receipt = await publicClient.waitForTransactionReceipt({ hash: hash as `0x${string}`, timeout: 180_000 });
     if (receipt.status !== "success") return res.status(400).json({ error: "Transaction failed on chain." });
-    await syncNumbers(receipt.blockNumber);
+    // a node that has not reached this block yet must not turn a confirmed mint into an error page
+    const indexed = await syncAfterReceipt(receipt.blockNumber);
+    const minted = mintedIn(receipt.logs);
     const mine = numbersOwnedBy(walletsOf(uid(req)));
-    markHoldsUsed(mine);
-    void pushDisplayName(uid(req)); // a new number or word shows in the messenger at once
-    res.json({ numbers: mine.map((n) => format(BigInt(n))), minted: mintedIn(receipt.logs).map(String) });
+    markHoldsUsed([...new Set([...mine, ...minted.map(String)])]);
+    if (indexed) void pushDisplayName(uid(req)); // a new number or word shows in the messenger at once
+    res.json(confirmResult(mine, minted, indexed));
   });
 
   // ------------------------------------------------------------ public card of a minted number

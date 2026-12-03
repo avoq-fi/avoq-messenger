@@ -1046,10 +1046,10 @@ index a09c1a4d..6f19ebd3 100644
  }
 diff --git a/features/lockscreen/api/src/main/kotlin/io/element/android/features/lockscreen/api/AvoqScreenSecurity.kt b/features/lockscreen/api/src/main/kotlin/io/element/android/features/lockscreen/api/AvoqScreenSecurity.kt
 new file mode 100644
-index 00000000..835f3f06
+index 00000000..d7384b91
 --- /dev/null
 +++ b/features/lockscreen/api/src/main/kotlin/io/element/android/features/lockscreen/api/AvoqScreenSecurity.kt
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,349 @@
 +/*
 + * Avoq: screen and keyboard privacy. Licensed like the surrounding code (AGPL-3.0).
 + */
@@ -1304,12 +1304,32 @@ index 00000000..835f3f06
 +        markers(context).forEach { it.delete() }
 +    }
 +
-+    /** Completes an interrupted wipe. Returns true when there was one. */
-+    fun resumeIfPending(context: Context): Boolean {
++    /** The database of the UnifiedPush connector. */
++    const val CONNECTOR_DB = "unifiedpush-connector"
++
++    /**
++     * A context whose application context is never null. Inside Application.attachBaseContext getApplicationContext()
++     * still returns null, and the UnifiedPush connector needs it: until then this context stands in for it.
++     */
++    fun earlyAppContext(context: Context): Context =
++        context.applicationContext ?: object : android.content.ContextWrapper(context) {
++            override fun getApplicationContext(): Context = this
++        }
++
++    /**
++     * Completes an interrupted wipe. Returns true when there was one.
++     *
++     * The push registration is withdrawn at the distributor first, while the connector still knows it; then everything
++     * goes, the connector database included. The connector of this process may still hold that database open, so the
++     * first activity of this process starts a new process (see [mustStartClean]).
++     */
++    fun resumeIfPending(
++        context: Context,
++        withdrawPush: (Context) -> Unit = { org.unifiedpush.android.connector.UnifiedPush.removeDistributor(it) },
++    ): Boolean {
 +        if (!isPending(context)) return false
 +        clearSystemTraces(context)
-+        // the push registration at the distributor, while what is left of its data is still there
-+        runCatching { org.unifiedpush.android.connector.UnifiedPush.removeDistributor(context) }
++        runCatching { withdrawPush(earlyAppContext(context)) }
 +        deleteKeystoreEntries()
 +        wipeFiles(context)
 +        finish(context)
@@ -1318,20 +1338,20 @@ index 00000000..835f3f06
 +    }
 +
 +    /**
-+     * After a finished interrupted wipe, the first activity that comes back with saved state (the system restores the
-+     * old task after a process death) would rebuild screens of the erased account. True once in that case: the caller
-+     * then starts a clean task instead.
++     * After a finished interrupted wipe the process still carries what ran before the wipe: objects that hold deleted
++     * files open (the push connector database), and screens of the erased account the system may restore. True once,
++     * for the first activity of that process, saved state or not: the caller then starts a new process on a clean task.
 +     */
-+    fun mustStartClean(savedInstanceState: Bundle?): Boolean = synchronized(this) {
++    fun mustStartClean(@Suppress("UNUSED_PARAMETER") savedInstanceState: Bundle?): Boolean = synchronized(this) {
 +        if (!freshStart) return false
 +        freshStart = false
-+        savedInstanceState != null
++        true
 +    }
 +
 +    /** Tests only. */
 +    fun resetFreshStartForTests() = synchronized(this) { freshStart = false }
 +
-+    /** Installed from the Application right after [resumeIfPending]: a restored activity is replaced by a clean task. */
++    /** Installed from the Application right after [resumeIfPending]: the first activity is replaced by a new process. */
 +    fun installFreshStartGuard(application: Application) {
 +        application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
 +            override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) = guard(activity, savedInstanceState)
@@ -1352,7 +1372,7 @@ index 00000000..835f3f06
 +    private fun guard(activity: Activity, savedInstanceState: Bundle?) {
 +        if (!mustStartClean(savedInstanceState)) return
 +        val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.component ?: return
-+        // a new task on the empty sign-in screen; this process ends before the old screens are rebuilt
++        // a new process on a new task with the empty sign-in screen; this process ends before anything else runs
 +        activity.startActivity(Intent.makeRestartActivityTask(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 +        Runtime.getRuntime().exit(0)
 +    }
@@ -1415,10 +1435,10 @@ index d287cbea..cc462de8 100644
      testImplementation(projects.features.lockscreen.test)
 diff --git a/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqDuress.kt b/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqDuress.kt
 new file mode 100644
-index 00000000..84e40565
+index 00000000..d772769c
 --- /dev/null
 +++ b/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqDuress.kt
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,43 @@
 +/*
 + * Avoq: duress PIN rules. Licensed like the surrounding code (AGPL-3.0).
 + */
@@ -1433,13 +1453,32 @@ index 00000000..84e40565
 +    SAME_AS_PIN("The duress PIN must be different from your PIN."),
 +}
 +
++/** Rules shared by the PIN and the duress PIN. */
++object AvoqPinRules {
++    /** Only the ASCII digits 0-9: other Unicode digits (Arabic-Indic, full-width and so on) never count as a PIN. */
++    fun isAsciiDigits(pin: String): Boolean = pin.isNotEmpty() && pin.all { it in '0'..'9' }
++
++    /**
++     * Too easy to guess: a forbidden code, one digit repeated (222222), or digits that go up or down by one
++     * (234567, 987654). Other patterns, palindromes included, stay allowed.
++     */
++    fun isTooSimple(pin: String, forbidden: Set<String>): Boolean {
++        if (pin in forbidden) return true
++        if (!isAsciiDigits(pin)) return true
++        if (pin.length < 2) return false
++        if (pin.toSet().size == 1) return true
++        val steps = pin.zipWithNext { a, b -> b - a }.toSet()
++        return steps == setOf(1) || steps == setOf(-1)
++    }
++}
++
 +object AvoqDuressRules {
 +    /** Checks everything except "different from the real PIN", which needs the stored PIN. */
 +    fun check(duress: String, confirmation: String, pinSize: Int, forbidden: Set<String>): AvoqDuressError? = when {
-+        duress.isEmpty() || !duress.all { it in '0'..'9' } -> AvoqDuressError.NOT_DIGITS
++        !AvoqPinRules.isAsciiDigits(duress) -> AvoqDuressError.NOT_DIGITS
 +        duress.length != pinSize -> AvoqDuressError.WRONG_LENGTH
 +        duress != confirmation -> AvoqDuressError.MISMATCH
-+        duress in forbidden || duress.toSet().size == 1 -> AvoqDuressError.TOO_SIMPLE
++        AvoqPinRules.isTooSimple(duress, forbidden) -> AvoqDuressError.TOO_SIMPLE
 +        else -> null
 +    }
 +}
@@ -1543,7 +1582,7 @@ index 00000000..c8a0d109
 +    }
 +}
 diff --git a/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/pin/DefaultPinCodeManager.kt b/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/pin/DefaultPinCodeManager.kt
-index d6993579..b628c4ec 100644
+index d6993579..5f443497 100644
 --- a/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/pin/DefaultPinCodeManager.kt
 +++ b/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/pin/DefaultPinCodeManager.kt
 @@ -17,12 +17,14 @@ import io.element.android.libraries.cryptography.api.EncryptionResult
@@ -1569,15 +1608,17 @@ index d6993579..b628c4ec 100644
  
      override fun addCallback(callback: PinCodeManager.Callback) {
          callbacks.add(callback)
-@@ -67,6 +70,7 @@ class DefaultPinCodeManager(
+@@ -66,6 +69,9 @@ class DefaultPinCodeManager(
+     override suspend fun createPinCode(pinCode: String) {
          val secretKey = secretKeyRepository.getOrCreateKey(SECRET_KEY_ALIAS, false)
          val encryptedPinCode = encryptionDecryptionService.encrypt(secretKey, pinCode.toByteArray()).toBase64()
-         lockScreenStore.saveEncryptedPinCode(encryptedPinCode)
++        // Avoq: a new PIN resets the duress PIN. It goes before the new PIN is saved, so the app stopping in between
++        // can never leave the old duress PIN next to a new PIN.
 +        deleteDuressPinCode() // Avoq: a new PIN resets the duress PIN
+         lockScreenStore.saveEncryptedPinCode(encryptedPinCode)
          callbacks.forEach { it.onPinCodeCreated() }
      }
- 
-@@ -93,6 +97,7 @@ class DefaultPinCodeManager(
+@@ -93,6 +99,7 @@ class DefaultPinCodeManager(
  
      override suspend fun deletePinCode() {
          lockScreenStore.deleteEncryptedPinCode()
@@ -1585,7 +1626,7 @@ index d6993579..b628c4ec 100644
          lockScreenStore.resetCounter()
          secretKeyRepository.deleteKey(SECRET_KEY_ALIAS)
          callbacks.forEach { it.onPinCodeRemoved() }
-@@ -101,4 +106,42 @@ class DefaultPinCodeManager(
+@@ -101,4 +108,42 @@ class DefaultPinCodeManager(
      override suspend fun getRemainingPinCodeAttemptsNumber(): Int {
          return lockScreenStore.getRemainingPinCodeAttemptsNumber()
      }
@@ -1823,6 +1864,23 @@ index 291906ca..fcdde7fb 100644
  @PreviewsDayNight
  @Composable
  internal fun LockScreenSettingsViewPreview(
+diff --git a/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/PinValidator.kt b/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/PinValidator.kt
+index c84d892f..f2c5f57a 100644
+--- a/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/PinValidator.kt
++++ b/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/PinValidator.kt
+@@ -21,7 +21,11 @@ class PinValidator(private val lockScreenConfig: LockScreenConfig) {
+ 
+     fun isPinValid(pinEntry: PinEntry): Result {
+         val pinAsText = pinEntry.toText()
+-        val isForbidden = lockScreenConfig.forbiddenPinCodes.any { it == pinAsText }
++        // Avoq: every place filled with an ASCII digit 0-9, and the same rules as for the duress PIN (one digit
++        // repeated, digits going up or down by one)
++        val isForbidden = !pinEntry.isComplete() ||
++            !io.element.android.features.lockscreen.impl.pin.AvoqPinRules.isAsciiDigits(pinAsText) ||
++            io.element.android.features.lockscreen.impl.pin.AvoqPinRules.isTooSimple(pinAsText, lockScreenConfig.forbiddenPinCodes)
+         return if (isForbidden) {
+             Result.Invalid(SetupPinFailure.ForbiddenPin)
+         } else {
 diff --git a/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/storage/LockScreenStore.kt b/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/storage/LockScreenStore.kt
 index d48a30e8..27bafba8 100644
 --- a/features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/storage/LockScreenStore.kt
@@ -1904,10 +1962,10 @@ index 613b1cf7..8af8f243 100644
          setContent {
 diff --git a/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqDuressTest.kt b/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqDuressTest.kt
 new file mode 100644
-index 00000000..dda5b031
+index 00000000..70e15424
 --- /dev/null
 +++ b/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqDuressTest.kt
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,188 @@
 +/*
 + * Avoq: duress PIN tests. Licensed like the surrounding code (AGPL-3.0).
 + */
@@ -1948,10 +2006,50 @@ index 00000000..dda5b031
 +        assertThat(AvoqDuressRules.check("12a4", "12a4", 4, forbidden)).isEqualTo(AvoqDuressError.NOT_DIGITS)
 +        assertThat(AvoqDuressRules.check("123", "123", 4, forbidden)).isEqualTo(AvoqDuressError.WRONG_LENGTH)
 +        assertThat(AvoqDuressRules.check("123456", "123456", 4, forbidden)).isEqualTo(AvoqDuressError.WRONG_LENGTH)
-+        assertThat(AvoqDuressRules.check("9876", "9875", 4, forbidden)).isEqualTo(AvoqDuressError.MISMATCH)
++        assertThat(AvoqDuressRules.check("9731", "9730", 4, forbidden)).isEqualTo(AvoqDuressError.MISMATCH)
 +        assertThat(AvoqDuressRules.check("1234", "1234", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
 +        assertThat(AvoqDuressRules.check("7777", "7777", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
-+        assertThat(AvoqDuressRules.check("9876", "9876", 4, forbidden)).isNull()
++        assertThat(AvoqDuressRules.check("2345", "2345", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
++        assertThat(AvoqDuressRules.check("9876", "9876", 4, forbidden)).isEqualTo(AvoqDuressError.TOO_SIMPLE)
++        assertThat(AvoqDuressRules.check("9731", "9731", 4, forbidden)).isNull()
++        assertThat(AvoqDuressRules.check("1221", "1221", 4, forbidden)).isNull()
++    }
++
++    @Test
++    fun `pin rules - repeated digits and runs up or down are too simple, other patterns are not`() {
++        val sixDigits = setOf("000000", "123456", "111111", "654321")
++        listOf("222222", "999999", "234567", "345678", "987654", "876543", "012345").forEach {
++            com.google.common.truth.Truth.assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isTrue()
++        }
++        listOf("123321", "445544", "121212", "135790", "246813", "902468", "112233").forEach {
++            com.google.common.truth.Truth.assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isFalse()
++        }
++        assertThat(AvoqPinRules.isTooSimple("123456", emptySet())).isTrue()
++        assertThat(AvoqPinRules.isTooSimple("", emptySet())).isTrue()
++        assertThat(AvoqPinRules.isAsciiDigits("135790")).isTrue()
++        assertThat(AvoqPinRules.isAsciiDigits("\u0661\u0663\u0665\u0667\u0669\u0660")).isFalse()
++        assertThat(AvoqDuressRules.check("\u0661\u0663\u0665\u0667", "\u0661\u0663\u0665\u0667", 4, forbidden)).isEqualTo(AvoqDuressError.NOT_DIGITS)
++    }
++
++    @Test
++    fun `manager - a new PIN removes the duress PIN before it is saved`() = runTest {
++        val store = InMemoryLockScreenStore()
++        val manager = aPinCodeManager(lockScreenStore = store).apply {
++            createPinCode(pin)
++            setDuressPinCode("9731", "9731")
++        }
++        val order = mutableListOf<String>()
++        val recording = object : io.element.android.features.lockscreen.impl.storage.LockScreenStore by store {
++            override suspend fun saveEncryptedPinCode(pinCode: String) {
++                order += "pin:" + (store.getEncryptedDuressCode() == null)
++                store.saveEncryptedPinCode(pinCode)
++            }
++        }
++        val second = aPinCodeManager(lockScreenStore = recording)
++        second.createPinCode("4592")
++        // when the new PIN is written the duress PIN is already gone
++        assertThat(order).containsExactly("pin:true")
++        assertThat(manager.isDuressPinCode("9731")).isFalse()
 +    }
 +
 +    @Test
@@ -1959,30 +2057,30 @@ index 00000000..dda5b031
 +        val manager = aPinCodeManager().apply { createPinCode(pin) }
 +        assertThat(manager.hasDuressPinCode().first()).isFalse()
 +        assertThat(manager.setDuressPinCode(pin, pin)).isEqualTo(AvoqDuressError.SAME_AS_PIN)
-+        assertThat(manager.setDuressPinCode("98765", "98765")).isEqualTo(AvoqDuressError.WRONG_LENGTH)
++        assertThat(manager.setDuressPinCode("97315", "97315")).isEqualTo(AvoqDuressError.WRONG_LENGTH)
 +        assertThat(manager.hasDuressPinCode().first()).isFalse()
-+        assertThat(manager.setDuressPinCode("9876", "9876")).isNull()
++        assertThat(manager.setDuressPinCode("9731", "9731")).isNull()
 +        assertThat(manager.hasDuressPinCode().first()).isTrue()
-+        assertThat(manager.isDuressPinCode("9876")).isTrue()
++        assertThat(manager.isDuressPinCode("9731")).isTrue()
 +        assertThat(manager.isDuressPinCode(pin)).isFalse()
 +        assertThat(manager.isDuressPinCode("1111")).isFalse()
 +        // the duress PIN is not the PIN: it never unlocks
-+        assertThat(manager.verifyPinCode("9876")).isFalse()
++        assertThat(manager.verifyPinCode("9731")).isFalse()
 +    }
 +
 +    @Test
 +    fun `manager - without a PIN there is no duress PIN, and a new or removed PIN clears it`() = runTest {
 +        val manager = aPinCodeManager()
-+        assertThat(manager.setDuressPinCode("9876", "9876")).isEqualTo(AvoqDuressError.NO_PIN)
++        assertThat(manager.setDuressPinCode("9731", "9731")).isEqualTo(AvoqDuressError.NO_PIN)
 +        manager.createPinCode(pin)
-+        assertThat(manager.setDuressPinCode("9876", "9876")).isNull()
-+        manager.createPinCode("4567")
++        assertThat(manager.setDuressPinCode("9731", "9731")).isNull()
++        manager.createPinCode("4592")
 +        assertThat(manager.hasDuressPinCode().first()).isFalse()
-+        assertThat(manager.isDuressPinCode("9876")).isFalse()
-+        assertThat(manager.setDuressPinCode("9876", "9876")).isNull()
++        assertThat(manager.isDuressPinCode("9731")).isFalse()
++        assertThat(manager.setDuressPinCode("9731", "9731")).isNull()
 +        manager.deletePinCode()
 +        assertThat(manager.hasDuressPinCode().first()).isFalse()
-+        assertThat(manager.isDuressPinCode("9876")).isFalse()
++        assertThat(manager.isDuressPinCode("9731")).isFalse()
 +    }
 +
 +    private suspend fun TestScope.unlockPresenter(manager: PinCodeManager, wipe: AvoqPanicWipe): PinUnlockPresenter {
@@ -2002,12 +2100,12 @@ index 00000000..dda5b031
 +    fun `unlock - the duress PIN wipes at once, without unlocking or counting a wrong attempt`() = runTest {
 +        val manager = aPinCodeManager(lockScreenStore = InMemoryLockScreenStore()).apply {
 +            createPinCode(pin)
-+            setDuressPinCode("9876", "9876")
++            setDuressPinCode("9731", "9731")
 +        }
 +        val wipe = FakeAvoqPanicWipe()
 +        unlockPresenter(manager, wipe).test {
 +            val ready = awaitItemMatching { it.pinEntry is AsyncData.Success }
-+            ready.eventSink(PinUnlockEvent.OnPinEntryChanged("9876"))
++            ready.eventSink(PinUnlockEvent.OnPinEntryChanged("9731"))
 +            advanceUntilIdle()
 +            assertThat(wipe.calls).isEqualTo(1)
 +            cancelAndIgnoreRemainingEvents()
@@ -2019,7 +2117,7 @@ index 00000000..dda5b031
 +    fun `unlock - the real PIN unlocks and a wrong PIN counts, neither wipes`() = runTest {
 +        val manager = aPinCodeManager().apply {
 +            createPinCode(pin)
-+            setDuressPinCode("9876", "9876")
++            setDuressPinCode("9731", "9731")
 +        }
 +        val wipe = FakeAvoqPanicWipe()
 +        unlockPresenter(manager, wipe).test {
@@ -2058,10 +2156,10 @@ index 00000000..dda5b031
 +}
 diff --git a/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqWipeTest.kt b/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqWipeTest.kt
 new file mode 100644
-index 00000000..fd6dc4cf
+index 00000000..06879e41
 --- /dev/null
 +++ b/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/pin/AvoqWipeTest.kt
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,291 @@
 +/*
 + * Avoq: panic wipe, screen security and notification privacy tests. Licensed like the surrounding code (AGPL-3.0).
 + */
@@ -2197,6 +2295,50 @@ index 00000000..fd6dc4cf
 +    }
 +
 +    @Test
++    fun `resume - the push withdrawal gets an application context even before the application exists`() {
++        // inside Application.attachBaseContext getApplicationContext() is still null, the connector needs one
++        val early = object : android.content.ContextWrapper(app) {
++            override fun getApplicationContext(): Context? = null
++        }
++        assertThat(AvoqWipe.earlyAppContext(early).applicationContext).isNotNull()
++        assertThat(AvoqWipe.earlyAppContext(app)).isSameInstanceAs(app.applicationContext)
++        AvoqWipe.markPending(app)
++        var seen: Context? = null
++        assertThat(AvoqWipe.resumeIfPending(early) { seen = checkNotNull(it.applicationContext) }).isTrue()
++        assertThat(seen).isNotNull()
++        assertThat(AvoqWipe.isPending(app)).isFalse()
++    }
++
++    @Test
++    fun `resume - the connector database goes completely, even while a connection still holds it open in WAL mode`() {
++        val token = "token-7f3c1a9e5b"
++        val path = app.getDatabasePath(AvoqWipe.CONNECTOR_DB).apply { parentFile!!.mkdirs() }
++        // what the connector of the dying process left: an open connection in WAL mode with a registration in it
++        val open = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(path, null)
++        open.enableWriteAheadLogging()
++        open.execSQL("CREATE TABLE tokens (connectorToken TEXT PRIMARY KEY, instance TEXT)")
++        open.execSQL("INSERT INTO tokens VALUES (?, ?)", arrayOf(token, "default"))
++        val files = seedData()
++        AvoqWipe.markPending(app)
++        var withdrawnWith: Context? = null
++        val resumed = AvoqWipe.resumeIfPending(app) { ctx ->
++            withdrawnWith = ctx
++            open.execSQL("DELETE FROM tokens")
++        }
++        assertThat(resumed).isTrue()
++        assertThat(withdrawnWith).isNotNull()
++        files.forEach { assertThat(it.exists()).isFalse() }
++        listOf("", "-wal", "-shm", "-journal").forEach { assertThat(File(path.path + it).exists()).isFalse() }
++        val leftovers = app.dataDir.walkTopDown().filter { it.isFile }
++            .filter { String(it.readBytes(), Charsets.ISO_8859_1).contains(token) }.toList()
++        assertThat(leftovers).isEmpty()
++        assertThat(AvoqWipe.isPending(app)).isFalse()
++        open.close()
++        // the first activity of this process then starts a new one, whatever it carries
++        assertThat(AvoqWipe.mustStartClean(null)).isTrue()
++    }
++
++    @Test
 +    fun `wipe folder - everything goes except the lib link and a kept path with the folders above it`() {
 +        val root = java.nio.file.Files.createTempDirectory("avoq-wipe").toFile()
 +        val marker = File(root, "no_backup/avoq_wipe_pending").apply { parentFile!!.mkdirs(); writeText("1") }
@@ -2263,16 +2405,17 @@ index 00000000..fd6dc4cf
 +    }
 +
 +    @Test
-+    fun `resume - after a finished interrupted wipe the first restored activity must start a clean task, once`() {
++    fun `resume - after a finished interrupted wipe the first activity starts a new process, once`() {
 +        AvoqWipe.resetFreshStartForTests()
 +        assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isFalse()
 +        AvoqWipe.markPending(app)
 +        assertThat(AvoqWipe.resumeIfPending(app)).isTrue()
 +        assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isTrue()
 +        assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isFalse()
-+        // a fresh launch without saved state needs nothing, and uses up the flag
++        // a fresh launch without saved state starts a new process too, once
 +        AvoqWipe.markPending(app)
 +        assertThat(AvoqWipe.resumeIfPending(app)).isTrue()
++        assertThat(AvoqWipe.mustStartClean(null)).isTrue()
 +        assertThat(AvoqWipe.mustStartClean(null)).isFalse()
 +        assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isFalse()
 +    }
@@ -2330,6 +2473,52 @@ index 312a33b7..33612b5d 100644
  
      override suspend fun getRemainingPinCodeAttemptsNumber(): Int {
          return remainingAttempts
+diff --git a/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/AvoqPinValidatorTest.kt b/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/AvoqPinValidatorTest.kt
+new file mode 100644
+index 00000000..d61a8144
+--- /dev/null
++++ b/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/setup/pin/validation/AvoqPinValidatorTest.kt
+@@ -0,0 +1,40 @@
++/*
++ * Avoq: PIN rules tests. Licensed like the surrounding code (AGPL-3.0).
++ */
++package io.element.android.features.lockscreen.impl.setup.pin.validation
++
++import com.google.common.truth.Truth.assertWithMessage
++import io.element.android.features.lockscreen.impl.fixtures.aLockScreenConfig
++import io.element.android.features.lockscreen.impl.pin.model.PinEntry
++import org.junit.Test
++
++class AvoqPinValidatorTest {
++    private val validator = PinValidator(
++        aLockScreenConfig(forbiddenPinCodes = setOf("000000", "123456", "111111", "654321"), pinSize = 6)
++    )
++
++    private fun validate(pin: String) = validator.isPinValid(PinEntry.createEmpty(6).fillWith(pin))
++
++    @Test
++    fun `repeated digits and runs up or down are refused`() {
++        listOf("000000", "111111", "222222", "999999", "123456", "234567", "987654", "654321").forEach {
++            assertWithMessage(it).that(validate(it)).isEqualTo(PinValidator.Result.Invalid(SetupPinFailure.ForbiddenPin))
++        }
++    }
++
++    @Test
++    fun `only ASCII digits count, other Unicode digits are refused`() {
++        // Arabic-Indic, Extended Arabic-Indic, full-width and Devanagari digits: Char.isDigit() is true for all of them
++        listOf("\u0661\u0663\u0665\u0667\u0669\u0660", "\u06f1\u06f3\u06f5\u06f7\u06f9\u06f0",
++            "\uff11\uff13\uff15\uff17\uff19\uff10", "\u0967\u0969\u096b\u096d\u096f\u0966", "13579a", "1357 9").forEach {
++            assertWithMessage(it).that(validate(it)).isEqualTo(PinValidator.Result.Invalid(SetupPinFailure.ForbiddenPin))
++        }
++    }
++
++    @Test
++    fun `other patterns are accepted, palindromes included`() {
++        listOf("123321", "445544", "121212", "135790", "902468").forEach {
++            assertWithMessage(it).that(validate(it)).isEqualTo(PinValidator.Result.Valid)
++        }
++    }
++}
 diff --git a/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/unlock/PinUnlockPresenterTest.kt b/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/unlock/PinUnlockPresenterTest.kt
 index b20a99d2..7f6ff711 100644
 --- a/features/lockscreen/impl/src/test/kotlin/io/element/android/features/lockscreen/impl/unlock/PinUnlockPresenterTest.kt
@@ -3423,6 +3612,45 @@ index 0c2fdff0..a193ef21 100644
              compoundLight = compoundLight,
              compoundDark = compoundDark,
          )
+diff --git a/libraries/designsystem/src/main/res/drawable-anydpi/ic_notification.xml b/libraries/designsystem/src/main/res/drawable-anydpi/ic_notification.xml
+new file mode 100644
+index 00000000..2a769cf4
+--- /dev/null
++++ b/libraries/designsystem/src/main/res/drawable-anydpi/ic_notification.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:fillType="evenOdd"
++        android:pathData="M11.24,1.77L11.74,1.71L12.56,1.74L13.28,1.89L13.94,2.11L14.60,2.46L15.18,2.87L15.80,3.43L16.19,3.87L16.71,4.63L17.07,5.28L17.41,6.11L17.60,6.71L17.81,7.59L17.94,8.58L17.95,10.17L19.21,10.94L20.14,11.65L21.02,12.50L21.64,13.25L22.19,14.13L22.68,15.23L22.91,16.16L23.00,16.93L22.97,17.70L22.77,18.63L22.47,19.40L22.02,20.12L21.37,20.83L21.02,21.11L20.42,21.50L19.59,21.88L18.66,22.14L17.78,22.26L16.79,22.26L16.02,22.17L15.20,22.00L14.11,21.65L13.17,21.24L12.34,20.78L11.96,20.58L10.81,21.24L9.86,21.65L8.77,22.00L7.95,22.17L7.18,22.26L6.19,22.26L5.48,22.17L4.76,22.01L3.99,21.72L3.39,21.41L2.68,20.89L2.17,20.39L1.63,19.62L1.25,18.78L1.06,18.08L0.97,17.31L1.06,16.16L1.33,15.12L1.78,14.13L2.34,13.25L2.95,12.50L3.83,11.65L4.76,10.94L6.02,10.17L6.03,8.58L6.29,7.04L6.45,6.44L6.78,5.56L7.44,4.35L8.17,3.43L8.66,2.97L9.10,2.64L10.04,2.11L10.70,1.89L11.24,1.77ZM11.74,4.24L11.24,4.35L10.53,4.71L9.87,5.30L9.48,5.83L9.20,6.33L8.83,7.26L8.58,8.42L8.53,9.18L8.61,9.26L10.26,8.94L11.13,8.86L12.18,8.83L13.72,8.94L15.36,9.26L15.45,9.18L15.45,8.91L15.27,7.76L15.05,6.99L14.78,6.33L14.23,5.45L13.61,4.83L12.95,4.43L12.45,4.27L11.74,4.24ZM11.13,11.38L10.04,11.52L8.88,11.79L8.80,11.88L8.87,12.15L9.25,13.30L9.79,14.46L10.24,15.23L10.85,16.11L11.46,16.83L11.96,17.31L12.07,17.27L12.51,16.83L13.29,15.89L14.16,14.51L14.72,13.30L15.17,11.88L15.09,11.79L14.76,11.70L13.39,11.44L12.45,11.35L11.13,11.38ZM6.36,12.91L5.71,13.36L5.15,13.84L4.65,14.37L4.21,14.95L3.87,15.56L3.62,16.22L3.50,16.82L3.50,17.42L3.59,17.86L3.80,18.36L4.10,18.78L4.54,19.16L4.98,19.42L5.64,19.64L6.47,19.76L6.96,19.75L7.62,19.68L8.44,19.48L9.49,19.09L9.89,18.85L8.65,17.37L7.83,16.11L7.06,14.57L6.48,12.92L6.36,12.91ZM17.51,12.90L16.92,14.57L16.14,16.11L15.10,17.64L14.08,18.85L14.71,19.18L15.58,19.50L16.52,19.70L17.12,19.76L17.84,19.73L18.55,19.58L18.99,19.42L19.43,19.16L19.87,18.78L20.17,18.36L20.38,17.86L20.47,17.42L20.47,16.82L20.33,16.16L20.10,15.56L19.72,14.90L19.32,14.37L18.78,13.80L17.89,13.08L17.62,12.91L17.51,12.90Z" />
++</vector>
+diff --git a/libraries/designsystem/src/main/res/drawable/ic_notification.xml b/libraries/designsystem/src/main/res/drawable/ic_notification.xml
+index cf84d679..2a769cf4 100644
+--- a/libraries/designsystem/src/main/res/drawable/ic_notification.xml
++++ b/libraries/designsystem/src/main/res/drawable/ic_notification.xml
+@@ -1,7 +1,11 @@
+-<vector android:height="32dp" android:viewportHeight="54"
+-    android:viewportWidth="54" android:width="32dp" xmlns:android="http://schemas.android.com/apk/res/android">
+-    <path android:fillColor="#000000" android:pathData="M19.4,3.2C19.4,1.5 20.9,0 22.7,0C34.6,0 44.3,9.7 44.3,21.6C44.3,23.4 42.8,24.8 41,24.8C39.3,24.8 37.8,23.4 37.8,21.6C37.8,13.3 31,6.5 22.7,6.5C20.9,6.5 19.4,5 19.4,3.2Z"/>
+-    <path android:fillColor="#000000" android:pathData="M34.6,50.8C34.6,52.6 33.1,54 31.3,54C19.4,54 9.7,44.3 9.7,32.4C9.7,30.6 11.2,29.2 13,29.2C14.8,29.2 16.2,30.6 16.2,32.4C16.2,40.8 23,47.5 31.3,47.5C33.1,47.5 34.6,49 34.6,50.8Z"/>
+-    <path android:fillColor="#000000" android:pathData="M3.2,34.6C1.5,34.6 -0,33.1 -0,31.3C-0,19.4 9.7,9.7 21.6,9.7C23.4,9.7 24.8,11.2 24.8,13C24.8,14.8 23.4,16.2 21.6,16.2C13.3,16.2 6.5,23 6.5,31.3C6.5,33.1 5,34.6 3.2,34.6Z"/>
+-    <path android:fillColor="#000000" android:pathData="M50.8,19.4C52.6,19.4 54,20.9 54,22.7C54,34.6 44.3,44.3 32.4,44.3C30.6,44.3 29.2,42.8 29.2,41C29.2,39.3 30.6,37.8 32.4,37.8C40.8,37.8 47.5,31 47.5,22.7C47.5,20.9 49,19.4 50.8,19.4Z"/>
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:fillType="evenOdd"
++        android:pathData="M11.24,1.77L11.74,1.71L12.56,1.74L13.28,1.89L13.94,2.11L14.60,2.46L15.18,2.87L15.80,3.43L16.19,3.87L16.71,4.63L17.07,5.28L17.41,6.11L17.60,6.71L17.81,7.59L17.94,8.58L17.95,10.17L19.21,10.94L20.14,11.65L21.02,12.50L21.64,13.25L22.19,14.13L22.68,15.23L22.91,16.16L23.00,16.93L22.97,17.70L22.77,18.63L22.47,19.40L22.02,20.12L21.37,20.83L21.02,21.11L20.42,21.50L19.59,21.88L18.66,22.14L17.78,22.26L16.79,22.26L16.02,22.17L15.20,22.00L14.11,21.65L13.17,21.24L12.34,20.78L11.96,20.58L10.81,21.24L9.86,21.65L8.77,22.00L7.95,22.17L7.18,22.26L6.19,22.26L5.48,22.17L4.76,22.01L3.99,21.72L3.39,21.41L2.68,20.89L2.17,20.39L1.63,19.62L1.25,18.78L1.06,18.08L0.97,17.31L1.06,16.16L1.33,15.12L1.78,14.13L2.34,13.25L2.95,12.50L3.83,11.65L4.76,10.94L6.02,10.17L6.03,8.58L6.29,7.04L6.45,6.44L6.78,5.56L7.44,4.35L8.17,3.43L8.66,2.97L9.10,2.64L10.04,2.11L10.70,1.89L11.24,1.77ZM11.74,4.24L11.24,4.35L10.53,4.71L9.87,5.30L9.48,5.83L9.20,6.33L8.83,7.26L8.58,8.42L8.53,9.18L8.61,9.26L10.26,8.94L11.13,8.86L12.18,8.83L13.72,8.94L15.36,9.26L15.45,9.18L15.45,8.91L15.27,7.76L15.05,6.99L14.78,6.33L14.23,5.45L13.61,4.83L12.95,4.43L12.45,4.27L11.74,4.24ZM11.13,11.38L10.04,11.52L8.88,11.79L8.80,11.88L8.87,12.15L9.25,13.30L9.79,14.46L10.24,15.23L10.85,16.11L11.46,16.83L11.96,17.31L12.07,17.27L12.51,16.83L13.29,15.89L14.16,14.51L14.72,13.30L15.17,11.88L15.09,11.79L14.76,11.70L13.39,11.44L12.45,11.35L11.13,11.38ZM6.36,12.91L5.71,13.36L5.15,13.84L4.65,14.37L4.21,14.95L3.87,15.56L3.62,16.22L3.50,16.82L3.50,17.42L3.59,17.86L3.80,18.36L4.10,18.78L4.54,19.16L4.98,19.42L5.64,19.64L6.47,19.76L6.96,19.75L7.62,19.68L8.44,19.48L9.49,19.09L9.89,18.85L8.65,17.37L7.83,16.11L7.06,14.57L6.48,12.92L6.36,12.91ZM17.51,12.90L16.92,14.57L16.14,16.11L15.10,17.64L14.08,18.85L14.71,19.18L15.58,19.50L16.52,19.70L17.12,19.76L17.84,19.73L18.55,19.58L18.99,19.42L19.43,19.16L19.87,18.78L20.17,18.36L20.38,17.86L20.47,17.42L20.47,16.82L20.33,16.16L20.10,15.56L19.72,14.90L19.32,14.37L18.78,13.80L17.89,13.08L17.62,12.91L17.51,12.90Z" />
+ </vector>
 diff --git a/libraries/designsystem/src/test/kotlin/io/element/android/libraries/designsystem/theme/AvoqIncognitoInputTest.kt b/libraries/designsystem/src/test/kotlin/io/element/android/libraries/designsystem/theme/AvoqIncognitoInputTest.kt
 new file mode 100644
 index 00000000..7c96e775
@@ -5166,6 +5394,20 @@ index 00000000..812d1fca
 +        (info as? MediaUploadInfo.Image)?.thumbnailFile?.let { assertThat(it.exists()).isFalse() }
 +    }
 +}
+diff --git a/libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/gateway/PushGatewayFailure.kt b/libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/gateway/PushGatewayFailure.kt
+index 3bf06555..2352de50 100644
+--- a/libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/gateway/PushGatewayFailure.kt
++++ b/libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/gateway/PushGatewayFailure.kt
+@@ -15,4 +15,9 @@ sealed class PushGatewayFailure : Exception() {
+      * The gateway refused the notification because too many were sent to it.
+      */
+     class RateLimited : PushGatewayFailure()
++
++    /**
++     * Avoq: the push server takes notifications from the AVOQ server only, so it refused one sent by this device.
++     */
++    class ServerOnly : PushGatewayFailure()
+ }
 diff --git a/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/AvoqNotificationRedaction.kt b/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/AvoqNotificationRedaction.kt
 new file mode 100644
 index 00000000..abdbf7be
@@ -5307,6 +5549,57 @@ index 7eddb400..bf207ef3 100755
      setColor(notificationAccountParams.color)
      setGroup(notificationAccountParams.user.userId.value)
      if (notificationAccountParams.showSessionId) {
+diff --git a/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/pushgateway/PushGatewayNotifyRequest.kt b/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/pushgateway/PushGatewayNotifyRequest.kt
+index e3a79689..d3a3c96e 100644
+--- a/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/pushgateway/PushGatewayNotifyRequest.kt
++++ b/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/pushgateway/PushGatewayNotifyRequest.kt
+@@ -56,6 +56,10 @@ class DefaultPushGatewayNotifyRequest(
+             if (httpException.code() in RATE_LIMITED_STATUS_CODES) {
+                 throw PushGatewayFailure.RateLimited()
+             }
++            // Avoq: our push server answers 403 to every notification that does not come from the AVOQ server
++            if (httpException.code() == 403 && params.url.startsWith(AVOQ_PUSH_SERVER)) {
++                throw PushGatewayFailure.ServerOnly()
++            }
+             throw httpException
+         }
+ 
+@@ -69,3 +73,6 @@ class DefaultPushGatewayNotifyRequest(
+  * 429 is the standard answer, ntfy answers 507 when a device is over its message quota.
+  */
+ private val RATE_LIMITED_STATUS_CODES = setOf(429, 507)
++
++/** Avoq: our push server. */
++internal const val AVOQ_PUSH_SERVER = "https://push.avoq.fi/"
+diff --git a/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTest.kt b/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTest.kt
+index 0277d7d2..6fee9b46 100644
+--- a/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTest.kt
++++ b/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTest.kt
+@@ -29,6 +29,9 @@ import kotlinx.coroutines.withTimeout
+ import timber.log.Timber
+ import kotlin.time.Duration.Companion.seconds
+ 
++/** Avoq: shown instead of an error when the push server refuses the test push. */
++internal const val AVOQ_SERVER_ONLY_DESCRIPTION = "push.avoq.fi blocks direct test pushes from devices, so this self-test cannot run here. Verify push by receiving a real message."
++
+ @ContributesIntoSet(SessionScope::class)
+ class PushLoopbackTest(
+     private val sessionId: SessionId,
+@@ -69,6 +72,14 @@ class PushLoopbackTest(
+             )
+             job.cancel()
+             return
++        } catch (_: PushGatewayFailure.ServerOnly) {
++            // Avoq: the push server refuses test pushes sent by devices, so this test cannot run against it
++            delegate.updateState(
++                description = AVOQ_SERVER_ONLY_DESCRIPTION,
++                status = NotificationTroubleshootTestState.Status.Success,
++            )
++            job.cancel()
++            return
+         } catch (e: Exception) {
+             Timber.e(e, "Failed to test push")
+             delegate.updateState(
 diff --git a/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/notifications/AvoqNotificationRedactionTest.kt b/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/notifications/AvoqNotificationRedactionTest.kt
 new file mode 100644
 index 00000000..eb08e25f
@@ -5483,6 +5776,99 @@ index a8b5d053..14209ec9 100644
      @Test
      fun `test createDiagnosticNotification`() {
          val sut = createNotificationCreator()
+diff --git a/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/pushgateway/DefaultPushGatewayNotifyRequestTest.kt b/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/pushgateway/DefaultPushGatewayNotifyRequestTest.kt
+index 97f3bdc5..1b0fa139 100644
+--- a/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/pushgateway/DefaultPushGatewayNotifyRequestTest.kt
++++ b/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/pushgateway/DefaultPushGatewayNotifyRequestTest.kt
+@@ -19,6 +19,58 @@ import retrofit2.HttpException
+ import retrofit2.Response
+ 
+ class DefaultPushGatewayNotifyRequestTest {
++    // Avoq: a 403 from our push server means it takes notifications from the AVOQ server only
++    @Test
++    fun `notify refused by our push server throws ServerOnly`() {
++        val factory = FakePushGatewayApiFactory(
++            notifyResponse = {
++                throw HttpException(Response.error<Unit>(403, "".toResponseBody()))
++            }
++        )
++        val pushGatewayNotifyRequest = DefaultPushGatewayNotifyRequest(
++            pushGatewayApiFactory = factory,
++        )
++        assertThrows(PushGatewayFailure.ServerOnly::class.java) {
++            runTest {
++                pushGatewayNotifyRequest.execute(
++                    PushGatewayNotifyRequest.Params(
++                        url = AVOQ_PUSH_SERVER + "_matrix/push/v1/notify",
++                        appId = "anAppId",
++                        pushKey = "aPushKey",
++                        eventId = DefaultTestPush.TEST_EVENT_ID,
++                        roomId = DefaultTestPush.TEST_ROOM_ID,
++                    )
++                )
++            }
++        }
++    }
++
++    // Avoq: a 403 from any other gateway stays an ordinary error
++    @Test
++    fun `notify refused by another gateway stays an http error`() {
++        val factory = FakePushGatewayApiFactory(
++            notifyResponse = {
++                throw HttpException(Response.error<Unit>(403, "".toResponseBody()))
++            }
++        )
++        val pushGatewayNotifyRequest = DefaultPushGatewayNotifyRequest(
++            pushGatewayApiFactory = factory,
++        )
++        assertThrows(HttpException::class.java) {
++            runTest {
++                pushGatewayNotifyRequest.execute(
++                    PushGatewayNotifyRequest.Params(
++                        url = "https://gateway.example.org/_matrix/push/v1/notify",
++                        appId = "anAppId",
++                        pushKey = "aPushKey",
++                        eventId = DefaultTestPush.TEST_EVENT_ID,
++                        roomId = DefaultTestPush.TEST_ROOM_ID,
++                    )
++                )
++            }
++        }
++    }
++
+     @Test
+     fun `notify success`() = runTest {
+         val factory = FakePushGatewayApiFactory(
+diff --git a/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTestTest.kt b/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTestTest.kt
+index 447fdd7e..e75019fa 100644
+--- a/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTestTest.kt
++++ b/libraries/push/impl/src/test/kotlin/io/element/android/libraries/push/impl/troubleshoot/PushLoopbackTestTest.kt
+@@ -29,6 +29,25 @@ import kotlinx.coroutines.test.runTest
+ import org.junit.Test
+ 
+ class PushLoopbackTestTest {
++    // Avoq: our push server refusing the test push means the test cannot run, which is not an error
++    @Test
++    fun `test PushLoopbackTest ServerOnly says the test cannot run here`() = runTest {
++        val sut = createPushLoopbackTest(
++            pushService = FakePushService(
++                testPushBlock = {
++                    throw PushGatewayFailure.ServerOnly()
++                }
++            ),
++        )
++        sut.runAndTestState {
++            assertThat(awaitItem().status).isEqualTo(NotificationTroubleshootTestState.Status.Idle(true))
++            assertThat(awaitItem().status).isEqualTo(NotificationTroubleshootTestState.Status.InProgress)
++            val lastItem = awaitItem()
++            assertThat(lastItem.status).isEqualTo(NotificationTroubleshootTestState.Status.Success)
++            assertThat(lastItem.description).isEqualTo(AVOQ_SERVER_ONLY_DESCRIPTION)
++        }
++    }
++
+     @Test
+     fun `test PushLoopbackTest timeout - push is not received`() = runTest {
+         val sut = createPushLoopbackTest()
 diff --git a/libraries/pushproviders/unifiedpush/src/main/kotlin/io/element/android/libraries/pushproviders/unifiedpush/AvoqPushEndpoint.kt b/libraries/pushproviders/unifiedpush/src/main/kotlin/io/element/android/libraries/pushproviders/unifiedpush/AvoqPushEndpoint.kt
 new file mode 100644
 index 00000000..bee69c6d

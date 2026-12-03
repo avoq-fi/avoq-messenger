@@ -389,8 +389,8 @@ v.write_text(t)
 print("version release number:", n)
 PY
 
-# Icon: official Avoq Messenger icon (brand/messenger_app_icon_1024.png):
-# adaptive icon = navy gradient background + transparent trefoil foreground + white monochrome, legacy PNGs per density.
+# Icon: the Avoq token mark on the navy radial gradient, as on avoq.fi/messenger (scripts/android-icons.py):
+# adaptive icon = gradient background + token foreground + white knot monochrome, legacy PNGs per density.
 ICON="$SRC/appicon/element/src/main/res"
 mkdir -p "$ICON/drawable"
 rm -f "$ICON/drawable/ic_launcher_background.xml" "$ICON/drawable/ic_launcher_foreground.xml" "$ICON/drawable/ic_launcher_monochrome.xml"
@@ -431,6 +431,12 @@ for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
   mkdir -p "$SRC/app/src/main/res/drawable-$d"
   cp "$HERE/icon/mipmap-$d/onboarding_logo.png" "$SRC/app/src/main/res/drawable-$d/onboarding_logo.png"
 done
+# Status bar icon: the white knot silhouette replaces the upstream mark. The anydpi copy wins over density PNGs a
+# dependency may ship under the same name, so every notification of the app shows the knot.
+DS="$SRC/libraries/designsystem/src/main/res"
+mkdir -p "$DS/drawable-anydpi"
+cp "$HERE/icon/ic_notification.xml" "$DS/drawable/ic_notification.xml"
+cp "$HERE/icon/ic_notification.xml" "$DS/drawable-anydpi/ic_notification.xml"
 echo "icon applied"
 # Network security: a production build (https, not local) trusts only the system CAs and allows no cleartext to local,
 # LAN, emulator or onion hosts. The certificate revocation list hosts stay on cleartext: CRLs are signed, and the TLS

@@ -331,11 +331,27 @@ async function blockTime(n: bigint): Promise<number> {
   return t;
 }
 
+/**
+ * How far behind the head the regular sync stops. The node provider spreads requests over several nodes, and one that is
+ * a block or two behind refuses eth_getLogs up to the head another node reported ("block range extends beyond current
+ * head block"). Three blocks (about 36 s) is enough for that and still indexes a new owner within a minute.
+ */
+export const SYNC_LAG_BLOCKS = 3n;
+
+/**
+ * Last block a sync reads: SYNC_LAG_BLOCKS below the head, never below zero. A block given by the caller (the receipt
+ * of a mint it just watched) is read even when it is newer, so that number shows at once.
+ */
+export function syncTarget(head: bigint, atLeast?: bigint): bigint {
+  const safe = head > SYNC_LAG_BLOCKS ? head - SYNC_LAG_BLOCKS : 0n;
+  return atLeast !== undefined && atLeast > safe ? atLeast : safe;
+}
+
 export async function syncNumbers(atLeast?: bigint): Promise<{ from: bigint; to: bigint; events: number }> {
   // cacheTime 0: viem caches the block number for a few seconds, which made a sync right after a receipt stop one
   // block short and miss the freshly minted number
   const head = await publicClient.getBlockNumber({ cacheTime: 0 });
-  const latest = atLeast !== undefined && atLeast > head ? atLeast : head;
+  const latest = syncTarget(head, atLeast);
   // one-time backfill: the ownership history (number_transfers) is newer than the index, so read every event once more
   if (!getSync("transfers_v1")) {
     setSync("numbers_block", config.chain.deployBlock.toString());

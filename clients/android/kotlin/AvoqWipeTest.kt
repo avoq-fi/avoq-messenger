@@ -133,6 +133,50 @@ class AvoqWipeTest : RobolectricTest() {
     }
 
     @Test
+    fun `resume - the push withdrawal gets an application context even before the application exists`() {
+        // inside Application.attachBaseContext getApplicationContext() is still null, the connector needs one
+        val early = object : android.content.ContextWrapper(app) {
+            override fun getApplicationContext(): Context? = null
+        }
+        assertThat(AvoqWipe.earlyAppContext(early).applicationContext).isNotNull()
+        assertThat(AvoqWipe.earlyAppContext(app)).isSameInstanceAs(app.applicationContext)
+        AvoqWipe.markPending(app)
+        var seen: Context? = null
+        assertThat(AvoqWipe.resumeIfPending(early) { seen = checkNotNull(it.applicationContext) }).isTrue()
+        assertThat(seen).isNotNull()
+        assertThat(AvoqWipe.isPending(app)).isFalse()
+    }
+
+    @Test
+    fun `resume - the connector database goes completely, even while a connection still holds it open in WAL mode`() {
+        val token = "token-7f3c1a9e5b"
+        val path = app.getDatabasePath(AvoqWipe.CONNECTOR_DB).apply { parentFile!!.mkdirs() }
+        // what the connector of the dying process left: an open connection in WAL mode with a registration in it
+        val open = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(path, null)
+        open.enableWriteAheadLogging()
+        open.execSQL("CREATE TABLE tokens (connectorToken TEXT PRIMARY KEY, instance TEXT)")
+        open.execSQL("INSERT INTO tokens VALUES (?, ?)", arrayOf(token, "default"))
+        val files = seedData()
+        AvoqWipe.markPending(app)
+        var withdrawnWith: Context? = null
+        val resumed = AvoqWipe.resumeIfPending(app) { ctx ->
+            withdrawnWith = ctx
+            open.execSQL("DELETE FROM tokens")
+        }
+        assertThat(resumed).isTrue()
+        assertThat(withdrawnWith).isNotNull()
+        files.forEach { assertThat(it.exists()).isFalse() }
+        listOf("", "-wal", "-shm", "-journal").forEach { assertThat(File(path.path + it).exists()).isFalse() }
+        val leftovers = app.dataDir.walkTopDown().filter { it.isFile }
+            .filter { String(it.readBytes(), Charsets.ISO_8859_1).contains(token) }.toList()
+        assertThat(leftovers).isEmpty()
+        assertThat(AvoqWipe.isPending(app)).isFalse()
+        open.close()
+        // the first activity of this process then starts a new one, whatever it carries
+        assertThat(AvoqWipe.mustStartClean(null)).isTrue()
+    }
+
+    @Test
     fun `wipe folder - everything goes except the lib link and a kept path with the folders above it`() {
         val root = java.nio.file.Files.createTempDirectory("avoq-wipe").toFile()
         val marker = File(root, "no_backup/avoq_wipe_pending").apply { parentFile!!.mkdirs(); writeText("1") }
@@ -199,16 +243,17 @@ class AvoqWipeTest : RobolectricTest() {
     }
 
     @Test
-    fun `resume - after a finished interrupted wipe the first restored activity must start a clean task, once`() {
+    fun `resume - after a finished interrupted wipe the first activity starts a new process, once`() {
         AvoqWipe.resetFreshStartForTests()
         assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isFalse()
         AvoqWipe.markPending(app)
         assertThat(AvoqWipe.resumeIfPending(app)).isTrue()
         assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isTrue()
         assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isFalse()
-        // a fresh launch without saved state needs nothing, and uses up the flag
+        // a fresh launch without saved state starts a new process too, once
         AvoqWipe.markPending(app)
         assertThat(AvoqWipe.resumeIfPending(app)).isTrue()
+        assertThat(AvoqWipe.mustStartClean(null)).isTrue()
         assertThat(AvoqWipe.mustStartClean(null)).isFalse()
         assertThat(AvoqWipe.mustStartClean(android.os.Bundle())).isFalse()
     }
