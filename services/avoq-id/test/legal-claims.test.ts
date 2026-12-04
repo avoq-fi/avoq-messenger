@@ -37,10 +37,11 @@ test("beta and privacy pages state what the apps now do, and what they do not", 
   assert.match(beta, /renamed "AVOQ" and disabled/);
   assert.match(beta, /if the phone is offline, the server is not told/);
   // privacy notice
-  assert.match(privacy, /Last updated 2 December 2026/);
+  assert.match(privacy, /Last updated 4 December 2026/);
   assert.match(privacy, /Push notifications \(Android, optional\)/);
   assert.match(privacy, /at most 12 hours/);
   assert.match(privacy, /Photos and videos you send/);
+  assert.match(privacy, /at most once a day, without any account or device identifier/);
   assert.match(privacy, /deleted 7 days after the channel was last used/);
   assert.ok(!/24 hours/.test(privacy), "the push server keeps the subscriber address up to 7 days, not 24 hours");
   for (const page of [beta, privacy]) assert.ok(!page.includes("—"), "no em dashes");

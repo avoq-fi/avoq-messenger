@@ -71,11 +71,16 @@ export function totalAccounts(): number {
   return (db.prepare("SELECT COUNT(*) c FROM users").get() as { c: number }).c;
 }
 
+/**
+ * The stored code for what a person typed, or null. The AVOQ- prefix is printed in front of the field, so it may be
+ * there, missing, or typed without its hyphen; letter case, spaces and the long dashes phone keyboards insert do not matter.
+ */
 export function inviteValid(code: string | undefined): string | null {
-  if (!code) return null;
-  const c = code.trim().toUpperCase();
-  const r = db.prepare("SELECT uses_left FROM beta_invites WHERE code = ?").get(c) as { uses_left: number } | undefined;
-  return r && r.uses_left > 0 ? c : null;
+  const c = (code ?? "").replace(/\s+/g, "").replace(/[\u2010-\u2015\u2212]/g, "-").toUpperCase();
+  if (!c) return null;
+  const candidates = [c, `AVOQ-${c}`, ...(c.startsWith("AVOQ") ? [`AVOQ-${c.slice(4)}`] : [])];
+  const usable = db.prepare("SELECT 1 FROM beta_invites WHERE code = ? AND uses_left > 0");
+  return candidates.find((x) => usable.get(x)) ?? null;
 }
 
 /** A cap is set: the sign-in forms carry the invite field. */

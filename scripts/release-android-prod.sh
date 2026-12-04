@@ -86,6 +86,7 @@ done
 
 echo "== hashes" | tee -a "$LOG"
 (cd "$OUT" && shasum -a 256 avoq-arm64-v8a.apk avoq-universal.apk > SHA256SUMS && cat SHA256SUMS) | tee -a "$LOG"
+"$ROOT/scripts/version-json.sh" "$OUT/avoq-universal.apk" > "$OUT/version.json"
 [ -f "$ROOT/.local/build-env.sh" ] && . "$ROOT/.local/build-env.sh"
 : "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK directory}"
 BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
@@ -95,4 +96,4 @@ BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
   "$BT/apksigner" verify --print-certs "$OUT/avoq-universal.apk" 2>/dev/null | grep -E "certificate DN|certificate SHA-256" | head -2
   echo; cat "$OUT/SHA256SUMS"
 } > "$OUT/RELEASE.txt"
-echo "release ready: $OUT (RELEASE.txt, SHA256SUMS); log $LOG"
+echo "release ready: $OUT (RELEASE.txt, SHA256SUMS, version.json); log $LOG"

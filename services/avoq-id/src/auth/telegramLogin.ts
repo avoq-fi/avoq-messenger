@@ -67,6 +67,12 @@ export function telegramLink(token: string): string {
   return `https://t.me/${tc.botUsername || "avoq_dev_bot"}?start=${encodeURIComponent(token)}`;
 }
 
+/** The start token can still lead to a sign-in: its link, or the code already sent for it, has not expired. */
+export function telegramLoginPending(token: string): boolean {
+  if (!TOKEN_RE.test(token)) return false;
+  return !!db.prepare("SELECT 1 FROM tg_logins WHERE token_hash = ? AND COALESCE(code_expires_at, expires_at) >= ?").get(mac("tg-start", token), now());
+}
+
 /**
  * Deletes what has expired: start links past their 10 minutes (and any code on them past its 5 minutes) and code
  * request records older than 2 hours. Runs on every new sign-in and hourly from index.ts, so "deleted after it

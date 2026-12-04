@@ -315,6 +315,22 @@ test("fresh login end to end: a browser that signed in before gets the login pag
     assert.equal(silent.leftTo!.searchParams.get("code"), null);
     assert.equal(silent.leftTo!.searchParams.get("error"), "login_required");
 
+    // a sign-in tab closed while its user was in Telegram: the next page continues at the code field, and still asks for it
+    const started = await browser.follow(`${again.path}/telegram/start`, form({ invite: "" }));
+    const startedToken = /name="token" value="([\w-]{24})"/.exec(await started.res.text())![1];
+    const resumed = await browser.follow(authUrl("two-b"));
+    assert.equal(resumed.leftTo, undefined, "the pending step signs nobody in");
+    assert.ok((await resumed.res.text()).includes(`name="token" value="${startedToken}"`), "same start link, code field open");
+    const restart = await browser.follow(`${resumed.path}?tab=telegram`);
+    assert.match(await restart.res.text(), /Continue with Telegram/, "Start again leaves the pending step");
+    // and it stays left: the start link is still valid on the server, but this browser no longer carries it
+    const afterRestart = await browser.follow(authUrl("two-b2"));
+    assert.match(await afterRestart.res.text(), /Continue with Telegram/, "Start again forgets the pending step");
+    const stranger = await new Browser(base).follow(authUrl("two-c"));
+    assert.match(await stranger.res.text(), /Continue with Telegram/, "only the browser that started it");
+    db.prepare("DELETE FROM tg_logins").run();
+    assert.match(await (await browser.follow(authUrl("two-d"))).res.text(), /Continue with Telegram/, "expired: back to the first step");
+
     // 3. a revoked token ends what is left of the account's browser sessions
     const basic = `Basic ${Buffer.from(`${encodeURIComponent(config.tuwunel.clientId)}:${encodeURIComponent(config.tuwunel.clientSecret)}`).toString("base64")}`;
     const tokenRes = await fetch(`${base}/token`, form({ grant_type: "authorization_code", code: code!, redirect_uri: config.tuwunel.redirectUri }, { authorization: basic }));

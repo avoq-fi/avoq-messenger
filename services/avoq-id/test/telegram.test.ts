@@ -157,6 +157,7 @@ test("login page: Telegram tab first, one-input OTP that works without JS, metho
   assert.match(step2, /data-otp/, "the script draws the six slots over it");
   assert.match(step2, /Sign in to AVOQ/);
   assert.match(step2, /href="https:\/\/t\.me\/x\?start=A{24}"/);
+  assert.match(step2, /data-app="tg:\/\/resolve\?domain=x&amp;start=A{24}"/, "phones open the Telegram app, so this page stays");
   const noTg = loginPage({ base: "/b", tab: "telegram", chainId: 1, methods: { phone: true, telegram: false } });
   assert.ok(!noTg.includes("/telegram/start") && noTg.includes("/sms/start"), "falls back to phone");
   const err = loginPage({ base: "/b", tab: "telegram", chainId: 1, methods: { phone: false, telegram: true }, tg: { token: "B".repeat(24), link: "x" }, error: "Wrong code." });

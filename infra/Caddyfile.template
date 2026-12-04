@@ -29,6 +29,15 @@
 		header Cache-Control "no-cache"
 		file_server
 	}
+	# the static file the Android app reads for its update check (scripts/version-json.sh); upload it after the APK
+	@version path /download/version.json
+	handle @version {
+		root * /srv/avoq/download
+		rewrite * /version.json
+		header Content-Type "application/json"
+		header Cache-Control "no-cache"
+		file_server
+	}
 	encode zstd gzip
 	file_server
 	header /config.json Cache-Control "no-cache"

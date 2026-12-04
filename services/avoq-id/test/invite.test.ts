@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import cookieParser from "cookie-parser";
 import { portalRoutes } from "../src/routes/portal.js";
-import { beta, createInvites, inviteStartError, waveClosed, INVALID_INVITE_AT_START } from "../src/beta.js";
+import { beta, createInvites, inviteStartError, inviteValid, waveClosed, INVALID_INVITE_AT_START } from "../src/beta.js";
 import { createUser, db } from "../src/db.js";
 import { loginPage } from "../src/views.js";
 
@@ -51,6 +51,12 @@ test("inviteStartError: empty passes, unknown or used-up codes are refused, vali
   assert.equal(inviteStartError("AVOQ-NOPE0000"), INVALID_INVITE_AT_START);
   const [code] = createInvites(1, 1, "start-check");
   assert.equal(inviteStartError(code.toLowerCase()), null);
+  // the AVOQ- prefix is printed in front of the field: typed or not, in any case, with spaces or a long dash
+  const body = code.slice("AVOQ-".length);
+  for (const typed of [body, body.toLowerCase(), ` ${body.slice(0, 4)} ${body.slice(4)} `, `avoq - ${body}`, `AVOQ\u2013${body}`, `avoq${body}`]) {
+    assert.equal(inviteValid(typed), code, JSON.stringify(typed));
+  }
+  assert.equal(inviteValid("AVOQ-"), null);
   db.prepare("UPDATE beta_invites SET uses_left = 0 WHERE code = ?").run(code);
   assert.equal(inviteStartError(code), INVALID_INVITE_AT_START);
 });
@@ -74,7 +80,7 @@ test("wave closed: GET shows the invite-first form, a wrong code stops before th
       assert.equal(wrong.status, 400);
       const wrongHtml = await wrong.text();
       assert.match(wrongHtml, /not valid or has been used up\. Leave the field empty if you already have an account\./);
-      assert.match(wrongHtml, /value="AVOQ-WRONG000"/, "the typed code stays in the field");
+      assert.match(wrongHtml, /AVOQ-<\/span><input name="invite" value="WRONG000"/, "the typed code stays in the field, after its printed prefix");
       assert.ok(!wrongHtml.includes("/telegram/verify"), "no bot step for a wrong code");
 
       const empty = await fetch(`${base}/portal/login/telegram/start`, form({ invite: "" }));

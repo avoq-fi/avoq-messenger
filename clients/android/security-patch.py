@@ -203,7 +203,21 @@ object AvoqWipe {
 
     private fun markers(context: Context): List<java.io.File> = dataDirs(context).map { java.io.File(java.io.File(it, "no_backup"), MARKER) }
 
+    /**
+     * True from the moment a wipe starts (or an interrupted one is finished) until this process ends. The marker is
+     * removed just before the process is replaced; this flag stays, so nothing that is still running (an update check
+     * in flight, for example) writes app state again after the files are gone.
+     */
+    @Volatile var started: Boolean = false
+        private set
+
+    /** Tests only. */
+    fun resetStartedForTests() {
+        started = false
+    }
+
     fun markPending(context: Context) {
+        started = true
         markers(context).forEach { marker ->
             runCatching {
                 marker.parentFile?.mkdirs()
@@ -313,6 +327,7 @@ object AvoqWipe {
         withdrawPush: (Context) -> Unit = { org.unifiedpush.android.connector.UnifiedPush.removeDistributor(it) },
     ): Boolean {
         if (!isPending(context)) return false
+        started = true
         clearSystemTraces(context)
         runCatching { withdrawPush(earlyAppContext(context)) }
         deleteKeystoreEntries()
@@ -405,6 +420,34 @@ edit("app/src/main/kotlin/io/element/android/x/MainActivity.kt", [
     ("AvoqIncognitoKeyboard", "        lockScreenService.handleSecureFlag(this)\n",
      "        lockScreenService.handleSecureFlag(this)\n"
      "        io.element.android.features.lockscreen.api.AvoqIncognitoKeyboard.install(this) // Avoq: incognito keyboard\n"),
+])
+# Sign-in runs in a browser tab on top of the app, and a tap on the app icon closes that tab (MainActivity is
+# singleTask). The person coming back from Telegram that way gets the tab again instead of the start screen; closing it
+# with back or X still cancels the sign-in.
+edit("features/login/impl/src/main/kotlin/io/element/android/features/login/impl/LoginFlowNode.kt", [
+    ("avoqReopenUrl", "    private var externalAppStarted = false\n",
+     "    private var externalAppStarted = false\n\n"
+     "    // Avoq: the sign-in page in progress, and whether the app icon has just closed its tab\n"
+     "    private var avoqSignInUrl: String? = null\n"
+     "    private var avoqReopenUrl = false\n"),
+    ("val avoqUrl = avoqSignInUrl", "            onResume = {\n                if (externalAppStarted) {\n",
+     "            onResume = {\n"
+     "                val avoqUrl = avoqSignInUrl\n"
+     "                if (avoqReopenUrl && externalAppStarted && avoqUrl != null) {\n"
+     "                    avoqReopenUrl = false\n"
+     "                    activity?.openUrlInChromeCustomTab(null, darkTheme, avoqUrl)\n"
+     "                } else if (externalAppStarted) {\n"),
+    ("avoqSignInUrl = oAuthDetails.url", "            externalAppStarted = true\n",
+     "            externalAppStarted = true\n"
+     "            avoqSignInUrl = oAuthDetails.url\n"),
+    ("addOnNewIntentListener", "        DisposableEffect(Unit) {\n            elementClassicConnection.start()\n",
+     "        val avoqActivity = activity as? androidx.activity.ComponentActivity\n"
+     "        DisposableEffect(avoqActivity) {\n"
+     "            val listener = androidx.core.util.Consumer<android.content.Intent> { avoqReopenUrl = externalAppStarted && it.action == android.content.Intent.ACTION_MAIN }\n"
+     "            avoqActivity?.addOnNewIntentListener(listener)\n"
+     "            onDispose { avoqActivity?.removeOnNewIntentListener(listener) }\n"
+     "        }\n\n"
+     "        DisposableEffect(Unit) {\n            elementClassicConnection.start()\n"),
 ])
 edit("features/lockscreen/impl/src/main/kotlin/io/element/android/features/lockscreen/impl/unlock/activity/PinUnlockActivity.kt", [
     ("AvoqScreenSecurity", "        super.onCreate(savedInstanceState)\n        bindings<PinUnlockBindings>().inject(this)\n",
@@ -1509,6 +1552,7 @@ edit(f"{LT}/unlock/PinUnlockPresenterTest.kt", [
 package io.element.android.features.lockscreen.impl.pin
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import io.element.android.features.lockscreen.impl.biometric.FakeBiometricAuthenticatorManager
 import io.element.android.features.lockscreen.impl.fixtures.aPinCodeManager
 import io.element.android.features.lockscreen.impl.pin.storage.InMemoryLockScreenStore
@@ -1556,10 +1600,10 @@ class AvoqDuressTest {
     fun `pin rules - repeated digits and runs up or down are too simple, other patterns are not`() {
         val sixDigits = setOf("000000", "123456", "111111", "654321")
         listOf("222222", "999999", "234567", "345678", "987654", "876543", "012345").forEach {
-            com.google.common.truth.Truth.assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isTrue()
+            assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isTrue()
         }
         listOf("123321", "445544", "121212", "135790", "246813", "902468", "112233").forEach {
-            com.google.common.truth.Truth.assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isFalse()
+            assertWithMessage(it).that(AvoqPinRules.isTooSimple(it, sixDigits)).isFalse()
         }
         assertThat(AvoqPinRules.isTooSimple("123456", emptySet())).isTrue()
         assertThat(AvoqPinRules.isTooSimple("", emptySet())).isTrue()
@@ -1620,7 +1664,7 @@ class AvoqDuressTest {
         assertThat(manager.isDuressPinCode("9731")).isFalse()
     }
 
-    private suspend fun TestScope.unlockPresenter(manager: PinCodeManager, wipe: AvoqPanicWipe): PinUnlockPresenter {
+    private suspend fun TestScope.createPinUnlockPresenter(manager: PinCodeManager, wipe: AvoqPanicWipe): PinUnlockPresenter {
         val biometric = FakeBiometricAuthenticatorManager()
         return PinUnlockPresenter(
             forDeviceUnlock = false,
@@ -1640,7 +1684,7 @@ class AvoqDuressTest {
             setDuressPinCode("9731", "9731")
         }
         val wipe = FakeAvoqPanicWipe()
-        unlockPresenter(manager, wipe).test {
+        createPinUnlockPresenter(manager, wipe).test {
             val ready = awaitItemMatching { it.pinEntry is AsyncData.Success }
             ready.eventSink(PinUnlockEvent.OnPinEntryChanged("9731"))
             advanceUntilIdle()
@@ -1657,7 +1701,7 @@ class AvoqDuressTest {
             setDuressPinCode("9731", "9731")
         }
         val wipe = FakeAvoqPanicWipe()
-        unlockPresenter(manager, wipe).test {
+        createPinUnlockPresenter(manager, wipe).test {
             val ready = awaitItemMatching { it.pinEntry is AsyncData.Success }
             ready.eventSink(PinUnlockEvent.OnPinEntryChanged("1111"))
             advanceUntilIdle()
@@ -2437,3 +2481,578 @@ class AvoqPinValidatorTest {
 }
 ''')
 print("PIN rules: one set of rules for the PIN and the duress PIN")
+
+# ---------------------------------------------------------------- update check: one static file, at most once a day
+(src / LOCK_API / "AvoqUpdateCheck.kt").write_text('''/*
+ * Avoq: tells the user that a newer version exists. Licensed like the surrounding code (AGPL-3.0).
+ */
+package io.element.android.features.lockscreen.api
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import okhttp3.ConnectionSpec
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+
+data class AvoqUpdate(val versionCode: Int, val versionName: String, val pageUrl: String)
+
+/**
+ * "Check for updates": on by default. At most once in 24 hours the app reads one static file from our server and, when
+ * it names a newer version, shows a banner that opens the download page in the browser. The app itself downloads and
+ * installs nothing. The request carries no account, device or app version, no cookie and no phone model. Switched off,
+ * no request is made.
+ */
+object AvoqUpdateCheck {
+    const val URL = "https://app.avoq.fi/download/version.json"
+    const val INTERVAL_MS = 24 * 60 * 60 * 1000L
+    const val MAX_BYTES = 4096L
+    private const val TIMEOUT_SECONDS = 8L
+
+    /** In the private folder of the app, so the panic wipe deletes it with everything else. */
+    const val PREFS = "avoq_updates"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_LAST_CHECK = "last_check"
+    private const val KEY_DISMISSED = "dismissed_version_code"
+    private const val KEY_ANSWER = "answer"
+
+    private val VERSION_NAME = Regex("^[0-9]{2}\\\\.[0-9]{1,2}\\\\.[0-9]{1,2}$")
+    private val PAGES = listOf("https://www.avoq.fi/", "https://app.avoq.fi/download/")
+    private val PLAIN_URL = Regex("https://[A-Za-z0-9._~/#?=&-]{1,200}")
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val enabledState = MutableStateFlow(true)
+    private val availableState = MutableStateFlow<AvoqUpdate?>(null)
+
+    private fun prefs(context: Context): SharedPreferences =
+        avoqAppContext(context).getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
+
+    fun enabled(context: Context): StateFlow<Boolean> = enabledState.also { it.value = isEnabled(context) }
+
+    /** The newer version to show, or null. */
+    fun available(context: Context): StateFlow<AvoqUpdate?> = availableState.also { it.value = pending(context) }
+
+    /** A wipe is running or has run in this process: the state of the update check is not written any more. */
+    private fun wiping(context: Context): Boolean = AvoqWipe.started || AvoqWipe.isPending(context)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        if (wiping(context)) return
+        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        enabledState.value = enabled
+        availableState.value = pending(context)
+        if (enabled) start(context)
+    }
+
+    /** Hides the banner until a version newer than [update] appears. */
+    fun dismiss(context: Context, update: AvoqUpdate) {
+        if (wiping(context)) return
+        prefs(context).edit().putInt(KEY_DISMISSED, update.versionCode).apply()
+        availableState.value = pending(context)
+    }
+
+    /** Called when the app comes to the foreground with an account signed in. */
+    fun start(context: Context) {
+        scope.launch { runCatching { check(context) } }
+    }
+
+    /** One request if the check is on and the last one is at least 24 hours old. Returns whether a request was made. */
+    fun check(context: Context, now: Long = System.currentTimeMillis(), fetch: () -> String? = ::download): Boolean {
+        synchronized(this) {
+            if (wiping(context) || !isEnabled(context)) return false
+            // a last check in the future means the clock was set back
+            if (now - prefs(context).getLong(KEY_LAST_CHECK, 0) in 0 until INTERVAL_MS) return false
+            // written before the request: a failed one counts too
+            prefs(context).edit().putLong(KEY_LAST_CHECK, now).commit()
+        }
+        val answer = runCatching { fetch() }.getOrNull()?.takeIf { parse(it) != null }
+        // a panic wipe that started while the request was on its way: the answer is dropped, nothing is written
+        synchronized(this) {
+            if (answer != null && !wiping(context)) {
+                prefs(context).edit().putString(KEY_ANSWER, answer).commit()
+                availableState.value = pending(context)
+            }
+        }
+        return true
+    }
+
+    /** The last valid answer, if it is newer than the [installed] version and the user has not dismissed it. */
+    fun pending(context: Context, installed: Int = installedVersion(context)): AvoqUpdate? {
+        val prefs = prefs(context)
+        if (!prefs.getBoolean(KEY_ENABLED, true)) return null
+        return prefs.getString(KEY_ANSWER, null)?.let(::parse)
+            ?.takeIf { it.versionCode > installed && it.versionCode > prefs.getInt(KEY_DISMISSED, 0) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedVersion(context: Context): Int = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+
+    /** Null unless every field is exactly what our file carries. */
+    fun parse(text: String): AvoqUpdate? = runCatching {
+        val json = Json.parseToJsonElement(text) as JsonObject
+        val code = (json["versionCode"] as JsonPrimitive).takeIf { !it.isString }?.intOrNull?.takeIf { it > 0 }
+        val name = (json["versionName"] as JsonPrimitive).takeIf { it.isString }?.content?.takeIf { VERSION_NAME.matches(it) }
+        val page = (json["pageUrl"] as JsonPrimitive).takeIf { it.isString }?.content?.takeIf { isAllowedPage(it) }
+        AvoqUpdate(code!!, name!!, page!!)
+    }.getOrNull()
+
+    /** Only our own pages, written plainly: no user part, port, escapes, backslashes or steps up the path. */
+    fun isAllowedPage(url: String): Boolean = PLAIN_URL.matches(url) && ".." !in url && PAGES.any { url.startsWith(it) }
+
+    private fun download(): String? {
+        val client = OkHttpClient.Builder()
+            .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        return try {
+            // the same neutral header from every phone
+            val request = Request.Builder().url(URL).header("User-Agent", "AVOQ").header("Accept-Encoding", "identity").build()
+            client.newCall(request).execute().use { response ->
+                val source = response.body.source()
+                if (response.code != 200 || source.request(MAX_BYTES + 1)) null else source.buffer.readUtf8()
+            }
+        } finally {
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }
+    }
+}
+''')
+edit("features/lockscreen/api/build.gradle.kts", [
+    ("libs.network.okhttp)", "    implementation(projects.libraries.architecture)\n",
+     "    implementation(projects.libraries.architecture)\n"
+     "    implementation(platform(libs.network.okhttp.bom)) // Avoq: update check\n"
+     "    implementation(libs.network.okhttp)\n"
+     "    implementation(libs.serialization.json)\n"),
+])
+edit("appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt", [
+    ("AvoqUpdateCheck", "    override fun View(modifier: Modifier) {\n",
+     "    override fun View(modifier: Modifier) {\n"
+     "        // Avoq: at most one update check a day, only with an account signed in\n"
+     "        val avoqContext = androidx.compose.ui.platform.LocalContext.current\n"
+     "        androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {\n"
+     "            io.element.android.features.lockscreen.api.AvoqUpdateCheck.start(avoqContext)\n"
+     "            onPauseOrDispose {}\n"
+     "        }\n"),
+])
+edit(ROOT_VIEW, [
+    ("Check for updates", """            onClick = { io.element.android.features.lockscreen.api.AvoqNotificationPrivacy.setHideContent(avoqContext, !avoqHideNotifications) },
+        )
+""", """            onClick = { io.element.android.features.lockscreen.api.AvoqNotificationPrivacy.setHideContent(avoqContext, !avoqHideNotifications) },
+        )
+        // Avoq: one static file a day, nothing about the account or the phone in the request
+        val avoqUpdates by io.element.android.features.lockscreen.api.AvoqUpdateCheck.enabled(avoqContext).collectAsState()
+        ListItem(
+            content = { Text("Check for updates") },
+            supportingContent = { Text("Asks app.avoq.fi for the latest version at most once a day. The request carries no account or device identifier.") },
+            leadingContent = ListItemContent.Icon(IconSource.Vector(CompoundIcons.Download())),
+            trailingContent = ListItemContent.Switch(checked = avoqUpdates),
+            onClick = { io.element.android.features.lockscreen.api.AvoqUpdateCheck.setEnabled(avoqContext, !avoqUpdates) },
+        )
+"""),
+])
+HOME = "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/components"
+(src / HOME / "AvoqUpdateBanner.kt").write_text('''/*
+ * Avoq: "a newer version is available" on the home screen. Licensed like the surrounding code (AGPL-3.0).
+ */
+package io.element.android.features.home.impl.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.element.android.compound.theme.ElementTheme
+import io.element.android.features.lockscreen.api.AvoqUpdateCheck
+import io.element.android.libraries.androidutils.system.openUrlInExternalApp
+import io.element.android.libraries.designsystem.theme.components.Button
+import io.element.android.libraries.designsystem.theme.components.ButtonSize
+import io.element.android.libraries.designsystem.theme.components.Surface
+import io.element.android.libraries.designsystem.theme.components.Text
+import io.element.android.libraries.designsystem.theme.components.TextButton
+
+@Composable
+internal fun AvoqUpdateBanner(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val available by remember { AvoqUpdateCheck.available(context) }.collectAsState()
+    val update = available ?: return
+    Surface(
+        modifier = modifier.roomListBannerPadding().fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = ElementTheme.colors.bgSubtleSecondary,
+    ) {
+        Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 8.dp)) {
+            Text(
+                text = "AVOQ ${update.versionName} is available",
+                style = ElementTheme.typography.fontBodyLgMedium,
+                color = ElementTheme.colors.textPrimary,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)) {
+                TextButton(text = "Dismiss", size = ButtonSize.Small, onClick = { AvoqUpdateCheck.dismiss(context, update) })
+                Button(text = "Update", size = ButtonSize.Small, onClick = { context.openUrlInExternalApp(update.pageUrl) })
+            }
+        }
+    }
+}
+''')
+edit("features/home/impl/build.gradle.kts", [
+    ("features.lockscreen.api", "    implementation(projects.features.leaveroom.api)\n",
+     "    implementation(projects.features.leaveroom.api)\n    implementation(projects.features.lockscreen.api) // Avoq: update banner\n"),
+])
+edit(f"{HOME}/RoomListContentView.kt", [
+    ("Column { // Avoq: the update banner of an empty list", """        RoomListBannerContainer(
+            banner = state.securityBannerState.toRoomListBanner(),
+        ) { banner ->
+            RoomListBannerView(
+                banner = banner,
+                onActionClick = {
+                    when (banner) {
+                        RoomListBanner.SetUpRecovery -> onSetUpRecoveryClick()
+                        RoomListBanner.RecoveryKeyConfirmation -> onConfirmRecoveryKeyClick()
+                        else -> Unit
+                    }
+                },
+                onDismissClick = { eventSink(RoomListEvent.DismissBanner) },
+            )
+        }
+""", """        androidx.compose.foundation.layout.Column { // Avoq: the update banner of an empty list
+            AvoqUpdateBanner()
+            RoomListBannerContainer(
+                banner = state.securityBannerState.toRoomListBanner(),
+            ) { banner ->
+                RoomListBannerView(
+                    banner = banner,
+                    onActionClick = {
+                        when (banner) {
+                            RoomListBanner.SetUpRecovery -> onSetUpRecoveryClick()
+                            RoomListBanner.RecoveryKeyConfirmation -> onConfirmRecoveryKeyClick()
+                            else -> Unit
+                        }
+                    },
+                    onDismissClick = { eventSink(RoomListEvent.DismissBanner) },
+                )
+            }
+        }
+"""),
+    ("AvoqUpdateBanner() // Avoq", "        item {\n            RoomListBannerContainer(\n                banner = banner,\n",
+     "        item {\n            AvoqUpdateBanner() // Avoq\n            RoomListBannerContainer(\n                banner = banner,\n"),
+])
+(src / LT / "pin/AvoqUpdateCheckTest.kt").write_text('''/*
+ * Avoq: update check tests. Licensed like the surrounding code (AGPL-3.0).
+ */
+package io.element.android.features.lockscreen.impl.pin
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import io.element.android.features.lockscreen.api.AvoqUpdate
+import io.element.android.features.lockscreen.api.AvoqUpdateCheck
+import io.element.android.features.lockscreen.api.AvoqWipe
+import io.element.android.tests.testutils.robolectric.RobolectricTest
+import org.junit.Test
+import java.io.File
+
+class AvoqUpdateCheckTest : RobolectricTest() {
+    private val app: Application get() = ApplicationProvider.getApplicationContext()
+    private val now = 1_800_000_000_000L
+    private val page = "https://www.avoq.fi/messenger#install"
+
+    private fun answer(code: String = "202611050", name: String = "26.11.5", pageUrl: String = page) =
+        """{ "versionCode": $code, "versionName": "$name", "apkUrl": "https://app.avoq.fi/download/AVOQ-Beta.apk", "pageUrl": "$pageUrl", "sha256": "${"a".repeat(64)}" }"""
+
+    private val update = AvoqUpdate(202611050, "26.11.5", page)
+
+    @org.junit.Before
+    fun noWipeFromAnEarlierTest() = AvoqWipe.resetStartedForTests()
+
+    @org.junit.After
+    fun noWipeLeftBehind() = AvoqWipe.resetStartedForTests()
+
+    @Test
+    fun `a newer version is shown, the same and an older one are not`() {
+        assertThat(AvoqUpdateCheck.check(app, now) { answer() }).isTrue()
+        assertThat(AvoqUpdateCheck.pending(app, installed = 202611040)).isEqualTo(update)
+        assertThat(AvoqUpdateCheck.pending(app, installed = 202611050)).isNull()
+        assertThat(AvoqUpdateCheck.pending(app, installed = 202611060)).isNull()
+    }
+
+    @Test
+    fun `only our own plainly written pages can be opened`() {
+        listOf(page, "https://www.avoq.fi/", "https://app.avoq.fi/download/AVOQ-Beta.apk").forEach {
+            assertWithMessage(it).that(AvoqUpdateCheck.parse(answer(pageUrl = it))).isNotNull()
+        }
+        listOf(
+            "http://www.avoq.fi/messenger", "https://avoq.fi/messenger", "https://www.avoq.fi.evil.com/", "https://www.avoq.fi@evil.com/",
+            "https://www.avoq.fi", "https://www.avoq.fi:444/", "https://evil.com/https://www.avoq.fi/", "https://app.avoq.fi/other",
+            "https://app.avoq.fi/download/../x", "https://www.avoq.fi/%2e%2e/x", "https://www.avoq.fi/a b", " $page", "$page\\\\n",
+            "HTTPS://www.avoq.fi/", "intent://www.avoq.fi/", "javascript:alert(1)", "",
+        ).forEach { assertWithMessage(it).that(AvoqUpdateCheck.parse(answer(pageUrl = it))).isNull() }
+    }
+
+    @Test
+    fun `anything that is not exactly our file is refused`() {
+        listOf("0", "-1", "1.5", "99999999999", "\\"202611050\\"", "null", "true").forEach {
+            assertWithMessage(it).that(AvoqUpdateCheck.parse(answer(code = it))).isNull()
+        }
+        listOf("26.11", "26.11.5-rc1", "2026.11.5", "26.11.123", "Free gift", "").forEach {
+            assertWithMessage(it).that(AvoqUpdateCheck.parse(answer(name = it))).isNull()
+        }
+        listOf("", "[]", "{}", "<!doctype html>", answer().dropLast(1)).forEach { assertWithMessage(it).that(AvoqUpdateCheck.parse(it)).isNull() }
+        // a refused answer shows nothing
+        assertThat(AvoqUpdateCheck.check(app, now) { answer(pageUrl = "https://evil.com/") }).isTrue()
+        assertThat(AvoqUpdateCheck.pending(app, installed = 1)).isNull()
+    }
+
+    @Test
+    fun `at most one request in 24 hours, a failed one counts`() {
+        var requests = 0
+        val fetch = { requests++; error("offline") }
+        assertThat(AvoqUpdateCheck.check(app, now, fetch)).isTrue()
+        assertThat(AvoqUpdateCheck.check(app, now + 1, fetch)).isFalse()
+        assertThat(AvoqUpdateCheck.check(app, now + AvoqUpdateCheck.INTERVAL_MS - 1, fetch)).isFalse()
+        assertThat(requests).isEqualTo(1)
+        assertThat(AvoqUpdateCheck.check(app, now + AvoqUpdateCheck.INTERVAL_MS, fetch)).isTrue()
+        assertThat(requests).isEqualTo(2)
+    }
+
+    @Test
+    fun `switched off, no request is made and nothing is shown`() {
+        AvoqUpdateCheck.check(app, now) { answer() }
+        AvoqUpdateCheck.setEnabled(app, false)
+        var requests = 0
+        assertThat(AvoqUpdateCheck.check(app, now + 2 * AvoqUpdateCheck.INTERVAL_MS) { requests++; answer() }).isFalse()
+        assertThat(requests).isEqualTo(0)
+        assertThat(AvoqUpdateCheck.pending(app, installed = 1)).isNull()
+    }
+
+    @Test
+    fun `a dismissed version stays away, the next one is shown`() {
+        AvoqUpdateCheck.check(app, now) { answer() }
+        AvoqUpdateCheck.dismiss(app, update)
+        assertThat(AvoqUpdateCheck.pending(app, installed = 202611040)).isNull()
+        AvoqUpdateCheck.check(app, now + AvoqUpdateCheck.INTERVAL_MS) { answer(code = "202611060", name = "26.11.6") }
+        assertThat(AvoqUpdateCheck.pending(app, installed = 202611040)?.versionName).isEqualTo("26.11.6")
+    }
+
+    @Test
+    fun `the panic wipe deletes the state, and no check runs while it is going on`() {
+        AvoqUpdateCheck.check(app, now) { answer() }
+        AvoqUpdateCheck.dismiss(app, update)
+        val file = File(app.dataDir, "shared_prefs/${AvoqUpdateCheck.PREFS}.xml")
+        assertThat(file.exists()).isTrue()
+        AvoqWipe.markPending(app)
+        AvoqWipe.wipeFiles(app)
+        assertThat(file.exists()).isFalse()
+        assertThat(AvoqUpdateCheck.check(app, now + AvoqUpdateCheck.INTERVAL_MS) { answer() }).isFalse()
+        assertThat(file.exists()).isFalse()
+        // the marker goes just before the process is replaced: until then still no request and no file
+        AvoqWipe.finish(app)
+        assertThat(AvoqWipe.isPending(app)).isFalse()
+        var requests = 0
+        assertThat(AvoqUpdateCheck.check(app, now + 2 * AvoqUpdateCheck.INTERVAL_MS) { requests++; answer() }).isFalse()
+        AvoqUpdateCheck.dismiss(app, update)
+        AvoqUpdateCheck.setEnabled(app, false)
+        assertThat(requests).isEqualTo(0)
+        assertThat(file.exists()).isFalse()
+    }
+
+    @Test
+    fun `a request on its way when the panic wipe runs writes nothing afterwards`() {
+        val file = File(app.dataDir, "shared_prefs/${AvoqUpdateCheck.PREFS}.xml")
+        // the whole wipe happens between the request and its answer, marker removed again
+        val made = AvoqUpdateCheck.check(app, now) {
+            AvoqWipe.markPending(app)
+            AvoqWipe.wipeFiles(app)
+            AvoqWipe.finish(app)
+            answer()
+        }
+        assertThat(made).isTrue()
+        assertThat(file.exists()).isFalse()
+        assertThat(File(app.dataDir, "shared_prefs").listFiles().orEmpty().toList()).isEmpty()
+    }
+}
+''')
+print("update check applied")
+
+# ---------------------------------------------------------------- upstream tests follow the AVOQ behaviour
+# Room icon: the prepared file is gone after each attempt, so the retry is handed a new one (as the real pre-processor does).
+edit("features/createroom/impl/src/test/kotlin/io/element/android/features/createroom/impl/ConfigureRoomPresenterTest.kt", [
+    ("MediaUploadInfo.Image(file, mockk(), null)", "MediaUploadInfo.Image(file, mockk(), mockk())", "MediaUploadInfo.Image(file, mockk(), null)"),
+    ("Avoq: the first attempt removed its file",
+     "                matrixClient.givenUploadMediaResult(Result.success(AN_AVATAR_URL))\n",
+     "                assertThat(file.exists()).isFalse() // Avoq: the first attempt removed its file, the retry prepares a new one\n"
+     "                file.writeBytes(byteArrayOf(1))\n"
+     "                matrixClient.givenUploadMediaResult(Result.success(AN_AVATAR_URL))\n"),
+])
+edit("features/messages/impl/build.gradle.kts", [
+    ("projects.libraries.sessionStorage.test", "    testImplementation(projects.libraries.push.test)\n",
+     "    testImplementation(projects.libraries.push.test)\n    testImplementation(projects.libraries.sessionStorage.test)\n"),
+])
+edit("features/messages/impl/src/test/kotlin/io/element/android/features/messages/impl/MessagesPresenterTest.kt", [
+    ("avoqSessionStore", "            sessionCoroutineScope = backgroundScope,\n        )\n    }\n}",
+     "            sessionCoroutineScope = backgroundScope,\n"
+     "            avoqSessionStore = io.element.android.libraries.sessionstorage.test.InMemorySessionStore(),\n        )\n    }\n}"),
+])
+edit("features/enterprise/impl-foss/build.gradle.kts", [
+    ("projects.libraries.preferences.test", "    testImplementation(projects.libraries.matrix.test)\n",
+     "    testImplementation(projects.libraries.matrix.test)\n    testImplementation(projects.libraries.preferences.test)\n"),
+])
+edit("features/enterprise/impl-foss/src/test/kotlin/io/element/android/features/enterprise/impl/DefaultEnterpriseServiceTest.kt", [
+    ("accountProviderAllowList()).hasSize(1)", "accountProviderAllowList()).isEmpty()", "accountProviderAllowList()).hasSize(1)"),
+    ("canConnectToAnyAccountProvider is always false", "canConnectToAnyAccountProvider is always true", "canConnectToAnyAccountProvider is always false"),
+    ("canConnectToAnyAccountProvider()).isFalse()", "canConnectToAnyAccountProvider()).isTrue()", "canConnectToAnyAccountProvider()).isFalse()"),
+    ("is true only for the AVOQ server", "is true for all account providers", "is true only for the AVOQ server"),
+    ("isAllowedToConnectToAccountProvider(anAccountProviderGeneric())).isFalse()",
+     "        assertThat(defaultEnterpriseService.isAllowedToConnectToAccountProvider(anAccountProviderGeneric())).isTrue()\n",
+     "        assertThat(defaultEnterpriseService.isAllowedToConnectToAccountProvider(anAccountProviderGeneric())).isFalse()\n"
+     "        val avoq = defaultEnterpriseService.accountProviderAllowList().single()\n"
+     "        assertThat(defaultEnterpriseService.isAllowedToConnectToAccountProvider(avoq)).isTrue()\n"),
+    ("semanticColorsFlow starts with the AVOQ colours`", "semanticColorsFlow always emits the same value`", "semanticColorsFlow starts with the AVOQ colours`"),
+    ("semanticColorsFlow starts with the AVOQ colours for a session", "semanticColorsFlow always emits the same value for a session",
+     "semanticColorsFlow starts with the AVOQ colours for a session"),
+    ("brandColorsFlow starts with the AVOQ accent", "brandColorsFlow always emits null", "brandColorsFlow starts with the AVOQ accent"),
+    ("isEqualTo(AvoqAccent.Ice.dark)", "            assertThat(initialState).isNull()\n            awaitComplete()\n",
+     "            assertThat(initialState).isEqualTo(AvoqAccent.Ice.dark)\n            cancelAndIgnoreRemainingEvents()\n"),
+    ("overrideBrandColor changes the accent", "overrideBrandColor has no effect", "overrideBrandColor changes the accent"),
+    ("isEqualTo(AvoqAccent.Rose.dark)", '        defaultEnterpriseService.overrideBrandColor(A_SESSION_ID, "aColor")\n',
+     "        defaultEnterpriseService.overrideBrandColor(A_SESSION_ID, AvoqAccent.Rose.id)\n"
+     "        defaultEnterpriseService.brandColorsFlow(null).test {\n"
+     "            assertThat(awaitItem()).isEqualTo(AvoqAccent.Rose.dark)\n            cancelAndIgnoreRemainingEvents()\n        }\n"),
+    ("unifiedPushDefaultPushGateway is the AVOQ push server", "unifiedPushDefaultPushGateway returns null", "unifiedPushDefaultPushGateway is the AVOQ push server"),
+    (push_gateway, "unifiedPushDefaultPushGateway()).isNull()", f'unifiedPushDefaultPushGateway()).isEqualTo("{push_gateway}")'),
+    ("FakePreferenceDataStoreFactory()", "        dispatchers = testCoroutineDispatchers(),\n    )\n",
+     "        dispatchers = testCoroutineDispatchers(),\n"
+     "        preferenceDataStoreFactory = io.element.android.libraries.preferences.test.FakePreferenceDataStoreFactory(),\n    )\n"),
+])
+ent_test = src / "features/enterprise/impl-foss/src/test/kotlin/io/element/android/features/enterprise/impl/DefaultEnterpriseServiceTest.kt"
+ent_test.write_text(ent_test.read_text().replace(
+    "            assertThat(initialState).isEqualTo(SemanticColorsLightDark.default)\n            awaitComplete()\n",
+    "            assertThat(initialState).isEqualTo(AvoqAccent.Ice.semanticColors())\n            cancelAndIgnoreRemainingEvents()\n",
+).replace("import io.element.android.compound.colors.SemanticColorsLightDark\n", ""))
+
+# ---------------------------------------------------------------- app packages (.apk) from a chat are never installed
+# Upstream asks for REQUEST_INSTALL_PACKAGES and offers "Install APK" on a file received in a chat. A messenger is the
+# easiest way to hand someone a malicious app, so the permission is removed (also if a library brings it), such a file
+# is never opened from the app, and the "Install APK" action is not shown. Saving the file and sharing it stay.
+MV = "libraries/mediaviewer/impl/src/main/kotlin/io/element/android/libraries/mediaviewer/impl"
+place("AvoqApk.kt", f"{MV}/local")
+place("AvoqApkTest.kt", "libraries/mediaviewer/impl/src/test/kotlin/io/element/android/libraries/mediaviewer/impl/local")
+edit("libraries/mediaviewer/impl/src/main/AndroidManifest.xml", [
+    ("Avoq: no permission to install packages", """    <!-- To be able to install APK from the application -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+""", """    <!-- Avoq: no permission to install packages: an app package received in a chat is never installed from here -->
+"""),
+])
+edit("app/src/main/AndroidManifest.xml", [
+    ('android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"', "    <application\n",
+     '    <!-- Avoq: never asked for, whatever a library declares -->\n'
+     '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />\n\n'
+     "    <application\n"),
+])
+edit(f"{MV}/local/AndroidLocalMediaActions.kt", [
+    ("AvoqApk.isPackage(localMedia", """        runCatchingExceptions {
+            when (localMedia.info.mimeType) {
+                MimeTypes.Apk -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        if (PermissionChecker.checkPermission(
+                                context,
+                                Manifest.permission.REQUEST_INSTALL_PACKAGES,
+                                -1,
+                                -1,
+                                context.packageName
+                            ) == PermissionChecker.PERMISSION_GRANTED &&
+                            activityContext?.packageManager?.canRequestPackageInstalls() == false) {
+                            pendingMedia = localMedia
+                            activityContext?.startInstallFromSourceIntent(apkInstallLauncher!!).let { }
+                        } else {
+                            openFile(localMedia)
+                        }
+                    } else {
+                        openFile(localMedia)
+                    }
+                }
+                else -> openFile(localMedia)
+            }
+        }""", """        runCatchingExceptions {
+            // Avoq: an app package is never opened from the app, so it never reaches the system installer from a chat
+            if (AvoqApk.isPackage(localMedia.info.mimeType, localMedia.info.filename)) throw AvoqApk.NotOpened()
+            openFile(localMedia)
+        }"""),
+])
+edit(f"{MV}/details/MediaDetailsBottomSheet.kt", [
+    ("AvoqApk.isPackage(mimeType", """                ListItem(
+                    leadingContent = icon,
+                    content = { Text(wording) },
+                    onClick = {
+                        onOpenWith(state.eventId)
+                    }
+                )
+""", """                // Avoq: no "Install APK" (or "Open with") for an app package
+                if (!io.element.android.libraries.mediaviewer.impl.local.AvoqApk.isPackage(mimeType, state.mediaInfo.filename)) {
+                    ListItem(
+                        leadingContent = icon,
+                        content = { Text(wording) },
+                        onClick = {
+                            onOpenWith(state.eventId)
+                        }
+                    )
+                }
+"""),
+])
+print("app packages: no install permission, never opened from a chat")
+
+# ---------------------------------------------------------------- upstream code-style checks (tests/konsist) and the fork
+# Files added by the fork carry their own notice ("Licensed like the surrounding code (AGPL-3.0)"), not the Element
+# copyright line the upstream check asks for; the few state fields the fork adds keep a default value so that upstream
+# previews and tests stay untouched.
+KON = "tests/konsist/src/test/kotlin/io/element/android/tests/konsist"
+edit(f"{KON}/KonsistLicenseTest.kt", [
+    ("Avoq: files added by the fork carry their own notice",
+     """                it.moduleName.startsWith("enterprise").not() &&
+""", """                // Avoq: files added by the fork carry their own notice, not the Element copyright line
+                it.name.startsWith("Avoq").not() &&
+                    it.moduleName.startsWith("enterprise").not() &&
+"""),
+    ("Avoq: nor is that line counted in them",
+     """                it.moduleName.endsWith("rustls-tls").not() &&
+""", """                // Avoq: nor is that line counted in them
+                it.name.startsWith("Avoq").not() &&
+                it.moduleName.endsWith("rustls-tls").not() &&
+"""),
+])
+edit(f"{KON}/KonsistArchitectureTest.kt", [
+    ("Avoq: state fields added by the fork", """            .constructors
+            .parameters
+            .assertTrue { parameterDeclaration ->
+                parameterDeclaration.defaultValue == null &&""", """            .constructors
+            .parameters
+            // Avoq: state fields added by the fork keep a default, so upstream previews and tests stay as they are
+            .filterNot { it.name.startsWith("avoq") || it.name == "accent" || it.name == "availableAccentOptions" }
+            .assertTrue { parameterDeclaration ->
+                parameterDeclaration.defaultValue == null &&"""),
+])
+print("upstream style checks: fork files and fork state fields")

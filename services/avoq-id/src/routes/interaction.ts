@@ -7,13 +7,16 @@ import { SiweError, newSiweMessage, verifySiwe } from "../auth/siwe.js";
 import { createUser, findUserByIdentity, linkIdentity, needsUsername, numbersOwnedBy, setUsername } from "../db.js";
 import { usernamePage } from "../views.js";
 import { codeError, firstSignInMethod, loginTab, loginMethods, renderLogin, wantsJson } from "./loginMethods.js";
-import { TelegramLoginError, devBotCode, startTelegramLogin, telegramLink, verifyTelegramLogin } from "../auth/telegramLogin.js";
+import { TelegramLoginError, devBotCode, startTelegramLogin, telegramLink, telegramLoginPending, verifyTelegramLogin } from "../auth/telegramLogin.js";
 import { rateLimit, readSignedValue, signValue } from "../guards.js";
 import { networkKey, verifyTurnstile } from "../smsPolicy.js";
 import { UsernameError, validateUsername } from "../username.js";
-import { inviteEnabled, inviteStartCheck, signUpFrom } from "../beta.js";
+import { inviteEnabled, inviteStartCheck, inviteValid, signUpFrom } from "../beta.js";
 
 const PENDING = "avoq_pending";
+/** The Telegram sign-in this browser is in the middle of (start token and invite, signed). It signs nobody in: the code is still needed. */
+const TG_PENDING = "avoq_tg";
+const tgCookie = { httpOnly: true, sameSite: "lax" as const, secure: !config.devMode, path: "/interaction" };
 
 /** SMS sends are the one endpoint that costs money per call: 10 per IP per hour on top of the per-phone limit. */
 const smsLimiter = rateLimit({ windowSeconds: 3600, max: 10 });
@@ -87,6 +90,14 @@ export function interactionRoutes(provider: Provider): Router {
         return res.redirect(redirect);
       }
       const tab = loginTab(req);
+      // Back from Telegram with the sign-in page closed on the way: the new page continues at the code field.
+      // "Start again" carries ?tab= and gets the first step.
+      const [token, invite] = (readSignedValue(req.cookies?.[TG_PENDING]) ?? "").split("~");
+      // "Start again" (and a change of tab) ends the pending step for good: the next page starts at the first step too
+      if (req.query.tab) res.clearCookie(TG_PENDING, tgCookie);
+      if (tab === "telegram" && !req.query.tab && token && telegramLoginPending(token)) {
+        return res.type("html").send(renderLogin({ base: base(uid), tab, tg: { token, link: telegramLink(token) }, invite }));
+      }
       res.type("html").send(renderLogin({ base: base(uid), tab, showInvite: inviteEnabled() }));
     } catch (err) {
       next(err);
@@ -160,6 +171,8 @@ export function interactionRoutes(provider: Provider): Router {
       const inviteErr = inviteStartCheck(invite, req.ip);
       if (inviteErr) return res.status(400).type("html").send(renderLogin({ base: base(uid), tab: "telegram", error: inviteErr, invite, showInvite: true }));
       const { token, link } = startTelegramLogin();
+      const ttl = config.telegramLogin.linkTtlSeconds;
+      res.cookie(TG_PENDING, signValue(`${token}~${inviteValid(invite) ?? ""}`, ttl), { ...tgCookie, maxAge: ttl * 1000 });
       res.type("html").send(renderLogin({ base: base(uid), tab: "telegram", tg: { token, link }, invite, devCode: await devBotCode(token) }));
     } catch (err) {
       next(err);
@@ -182,6 +195,7 @@ export function interactionRoutes(provider: Provider): Router {
           renderLogin({ base: base(uid), tab: "telegram", error: e.message, invite, tg: again ? undefined : { token, link: telegramLink(token) }, showInvite: inviteEnabled() }),
         );
       }
+      res.clearCookie(TG_PENDING, tgCookie);
       let userId = findUserByIdentity("telegram", tgHash);
       if (!userId) {
         const a = signUpFrom(req.ip, invite || undefined, () => {

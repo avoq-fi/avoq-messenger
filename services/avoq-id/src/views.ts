@@ -21,7 +21,7 @@ input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--lin
 button{appearance:none;border:0;border-radius:10px;padding:12px 16px;font-size:15px;font-weight:600;cursor:pointer;background:var(--accent);color:var(--on-accent);margin-top:12px;width:100%}button:hover{filter:brightness(1.06)}
 button.secondary{background:transparent;border:1px solid var(--line);color:var(--fg)}
 button.danger{background:var(--err);color:#ffffff}.kv td{vertical-align:top;padding:10px 0}.kv td:first-child{width:36%;padding-right:14px}ul{margin:4px 0 12px;padding-left:20px;color:var(--muted)}li{margin:4px 0}
-.row{display:flex;gap:8px}.row>*{flex:1}.cardbtns{flex-wrap:wrap}.cardbtns button{flex:1 1 200px}form.look{margin-top:8px;align-items:center}form.look select{flex:1 1 auto;min-width:0}form.look button{width:auto;flex:0 0 auto}select{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--fg);font-size:16px}.chk{display:flex;align-items:center;gap:6px;margin:0;flex:0 0 auto;color:var(--muted);font-size:14px}.chk input{width:auto}
+.row{display:flex;gap:8px}.row>*{flex:1}.row>.prefix{flex:0 0 auto;align-self:center;font-size:16px;color:var(--fg)}.cardbtns{flex-wrap:wrap}.cardbtns button{flex:1 1 200px}form.look{margin-top:8px;align-items:center}form.look select{flex:1 1 auto;min-width:0}form.look button{width:auto;flex:0 0 auto}select{width:100%;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--fg);font-size:16px}.chk{display:flex;align-items:center;gap:6px;margin:0;flex:0 0 auto;color:var(--muted);font-size:14px}.chk input{width:auto}
 .tabs{display:flex;gap:8px;margin-bottom:16px}.tabs a{flex:1;text-align:center;padding:10px;border-radius:10px;border:1px solid var(--line);color:var(--fg);text-decoration:none}.tabs a.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 .err{color:var(--err)}.ok{color:var(--ok)}.invite-gate{border:1px solid var(--accent);border-radius:12px;padding:12px 14px;margin:0 0 16px}.invite-gate p{margin:0 0 8px}.muted{color:var(--muted)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .num{font-family:ui-monospace,Menlo,monospace;font-size:26px;letter-spacing:1px}.num .label{color:var(--accent);font-size:20px}form.vanity{margin-top:4px}form.vanity button{width:auto;flex:0 0 auto}form.vanity input{flex:1;font-family:ui-monospace,Menlo,monospace;text-transform:uppercase}
@@ -121,9 +121,9 @@ export function show(id,msg,cls){const el=document.getElementById(id);el.textCon
  * the slots move onto the AVOQ trefoil knot, a light runs along the knot while checking, success closes the knot with
  * a check mark, a wrong code flashes the knot red, shakes, and the slots return to the row and clear.
  */
-export function otpField(opts: { error?: boolean } = {}): string {
-  return `<label for="otp-code">Code</label><div class="otp${opts.error ? " err" : ""}" data-otp>
-    <input class="code" id="otp-code" name="code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" spellcheck="false" required autofocus aria-label="6-digit code"></div>
+export function otpField(opts: { error?: boolean; later?: boolean } = {}): string {
+  return `<label for="otp-code">Code</label><div class="otp${opts.error ? " err" : ""}" data-otp${opts.later ? " data-later" : ""}>
+    <input class="code" id="otp-code" name="code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" spellcheck="false" required${opts.later ? "" : " autofocus"} aria-label="6-digit code"></div>
     <p class="otp-msg" role="status" aria-live="polite" hidden></p>`;
 }
 
@@ -211,7 +211,34 @@ for (const g of document.querySelectorAll("[data-otp]")) {
   input.addEventListener("keydown", (ev) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) ev.preventDefault(); });
   input.addEventListener("blur", () => g.classList.remove("focused"));
   render();
-  input.focus();
+  // a code that is still to be fetched: on a phone the keyboard would cover the button that fetches it
+  if (!("later" in g.dataset) || !matchMedia("(pointer: coarse)").matches) input.focus();
+}
+`;
+
+/** Printed in front of the invite field; a pasted full code keeps only what follows it. */
+const INVITE_PREFIX = /^\s*AVOQ\s*-\s*/i;
+const inviteJs = `
+const inv = document.querySelector(".prefix + input");
+inv?.addEventListener("input", () => { if (${INVITE_PREFIX}.test(inv.value)) inv.value = inv.value.replace(${INVITE_PREFIX}, ""); });
+`;
+
+/** The same start link for the Telegram app itself (tg://), or "" when the link is not a t.me one. */
+function telegramAppLink(link: string): string {
+  const m = /^https:\/\/t\.me\/(\w+)\?start=([\w-]+)$/.exec(link);
+  return m ? `tg://resolve?domain=${m[1]}&start=${m[2]}` : "";
+}
+
+/**
+ * On a phone the button opens the Telegram app directly. A t.me page would load over this one in browsers that keep
+ * sign-in in a single tab, and the code field would be gone when the person comes back.
+ */
+const telegramJs = `
+const tgLink = document.querySelector("a[data-app]");
+if (tgLink?.dataset.app && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+  tgLink.href = tgLink.dataset.app;
+  tgLink.removeAttribute("target");
+  document.querySelector("[data-tg-web]").hidden = false;
 }
 `;
 
@@ -236,7 +263,7 @@ export function loginPage(opts: {
   // one way to sign in: no tab bar (a lone "Telegram" tab above "Continue with Telegram" reads like two buttons)
   const tabs = tabLinks.length < 2 ? "" : `<div class="tabs">${tabLinks.map(([t, label]) => `<a class="${tab === t ? "on" : ""}" href="${base}?tab=${t}">${label}</a>`).join("")}</div>`;
   const err = opts.error ? `<p class="err" role="alert">${e(opts.error)}</p>` : "";
-  const inviteInput = `<input name="invite" value="${e(opts.invite ?? "")}" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="AVOQ-XXXXXXXXXXXXXXXX">`;
+  const inviteInput = `<div class="row"><span class="mono prefix">AVOQ-</span><input name="invite" value="${e((opts.invite ?? "").replace(INVITE_PREFIX, ""))}" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Invite code, the part after AVOQ-"></div>`;
   // wave closed: the field comes first, before the Telegram (or phone) step; otherwise it stays an optional extra below
   const inviteTop = opts.showInvite && opts.inviteRequired
     ? `<div class="invite-gate"><p><b>Wave 1 is invite-only.</b> Enter your invite code (leave empty if you already have an account).</p><label>Invite code</label>${inviteInput}</div>`
@@ -248,12 +275,12 @@ export function loginPage(opts: {
   let script = "";
   if (tab === "telegram") {
     if (opts.tg) {
-      body = `<ol class="steps"><li>Open the AVOQ sign-in bot in Telegram and tap <b>Start</b>.<a class="btn" href="${e(opts.tg.link)}" target="_blank" rel="noopener noreferrer">Open Telegram</a></li>
+      body = `<ol class="steps"><li>Open the AVOQ sign-in bot in Telegram and tap <b>Start</b>.<a class="btn" href="${e(opts.tg.link)}" data-app="${e(telegramAppLink(opts.tg.link))}" target="_blank" rel="noopener noreferrer">Open Telegram</a><small data-tg-web hidden>Telegram did not open? <a href="${e(opts.tg.link)}" target="_blank" rel="noopener noreferrer">Use the web link</a></small></li>
           <li>Type the 6-digit code the bot sends you.${opts.devCode ? `<p class="ok">Dev mode (no bot): the code is <b class="mono">${e(opts.devCode)}</b></p>` : ""}
           <form method="post" action="${base}/telegram/verify"><input type="hidden" name="token" value="${e(opts.tg.token)}"><input type="hidden" name="invite" value="${e(opts.invite ?? "")}">
-          ${otpField({ error: !!opts.error })}<button>Continue</button></form></li></ol>
+          ${otpField({ error: !!opts.error, later: !opts.error })}<button>Continue</button></form></li></ol>
         <a class="muted" href="${base}?tab=telegram" style="display:block;margin-top:4px;text-align:center">Start again</a>`;
-      script = otpJs;
+      script = telegramJs + otpJs;
     } else {
       body = `<form method="post" action="${base}/telegram/start">${inviteTop}<p>Sign in with Telegram: our bot sends you a one-time code. No phone number is shared with AVOQ.</p>
          ${turnstileWidgetHtml()}${invite}
@@ -280,6 +307,7 @@ export function loginPage(opts: {
         catch (err) { show("status", err.message || String(err), "err"); }
       };`;
   }
+  if (opts.showInvite) script += inviteJs;
   return page("Sign in", `<div class="card"><h1>Sign in to AVOQ</h1>${tabs}${err}${body}</div>`, script, { auth: true });
 }
 
